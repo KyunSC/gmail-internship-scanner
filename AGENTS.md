@@ -142,3 +142,9 @@ cd cli
 python3.13 -m venv venv
 venv/bin/pip install -r requirements.txt
 ```
+
+## Commits and pull requests
+
+No AI attribution. Don't add `Co-Authored-By` trailers for an AI, "Generated
+with Claude Code" lines, or any other AI credit to commit messages, PR
+descriptions or code comments.
