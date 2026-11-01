@@ -1,0 +1,72 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(venv/bin/python plan_postings.py *)",
+      "Bash(venv/bin/python github_watcher.py *)",
+      "Bash(venv/bin/python .claude/skills/verify-postings/mark_read.py --dry-run *)",
+      "Bash(venv/bin/python -c \"import json;print(json.load(open('token.json')).get('scopes'))\")",
+      "mcp__claude-in-chrome__list_connected_browsers",
+      "mcp__claude-in-chrome__tabs_context_mcp",
+      "mcp__claude-in-chrome__tabs_create_mcp",
+      "mcp__claude-in-chrome__get_page_text",
+      "mcp__claude-in-chrome__find",
+      "mcp__claude-in-chrome__read_page",
+      "mcp__claude-in-chrome__tabs_close_mcp",
+      "Bash(venv/bin/python .claude/skills/verify-postings/work_list.py)",
+      "Bash(venv/bin/python .claude/skills/verify-postings/work_list.py *)"
+
+    ],
+    "ask": [
+      "Bash(venv/bin/python .claude/skills/verify-postings/mark_read.py --failed*)"
+    ],
+    "deny": [
+      "mcp__claude-in-chrome__computer",
+      "mcp__claude-in-chrome__javascript_tool",
+      "mcp__claude-in-chrome__form_input",
+      "mcp__claude-in-chrome__file_upload",
+      "mcp__claude-in-chrome__upload_image",
+      "mcp__claude-in-chrome__browser_batch",
+      "mcp__claude-in-chrome__shortcuts_execute",
+      "Read(**/token.json)",
+      "Read(**/credentials.json)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__claude-in-chrome__navigate|WebFetch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/check_url.py\"",
+            "timeout": 10,
+            "statusMessage": "Checking URL against the allowlist"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/check_bash.py\"",
+            "timeout": 10,
+            "statusMessage": "Checking command for secrets and Gmail changes"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/check_bash.py\" --post",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

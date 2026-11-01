@@ -86,8 +86,11 @@ This runs the `verify-postings` flow below:
    scanner never marks anything read) and lists, per email, which postings
    to skip and why and which to check, each with its own link.
 2. `github_watcher.py` lists new GitHub postings (marks them seen).
-3. Each posting to check is opened in Chrome via the claude-in-chrome MCP and
-   judged ✅ Match / 🟡 Almost / ❌ Mismatch / ❓ Unsure.
+   `work_list.py` merges any that repeat a Gmail posting: Gmail has priority.
+3. Each posting to check goes to a read-only subagent (`.claude/agents/`,
+   gitignored): `linkedin-fetcher` for LinkedIn (WebFetch), `posting-checker-chrome`
+   for the rest (own Chrome tab, up to 3 in parallel). Each is judged
+   ✅ Match / 🟡 Almost / ❌ Mismatch / ❓ Unsure.
 4. `mark_read.py` marks an email read only if every one of its postings was
    skipped or ❌.
 5. Summary: matches and almost-matches, plus a **To apply** list.
@@ -115,6 +118,14 @@ user's Chrome (claude-in-chrome MCP), and checks it against the filter and
 `.claude/skills/verify-postings/mark_read.py --failed <posting ids>`, which
 marks read just the emails whose postings were all skipped or ❌; GitHub
 verdicts change nothing.
+
+Each job is checked once, matched on title, company and city
+(`posting_identity` in `scanner.py`). Email senders merge with the most
+checkable link winning, but two ids from one board stay separate. A GitHub
+listing matching exactly one Gmail posting merges into it, and its URL is used
+only if the Gmail link can't be opened. In `github_watcher.py`, a new URL with
+an already-seen name counts as new only when posted 30+ days after that name
+was seen (`REPOST_AFTER_DAYS`).
 
 When trying `plan_postings.py` yourself it is safe (read-only), but don't
 run `mark_read.py` without `--dry-run`. `compare.py --apply` still exists

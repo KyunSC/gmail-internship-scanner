@@ -1366,6 +1366,58 @@ def dedupe_kept_ids(kept_ids, listing_keys: dict, dates: dict) -> dict[str, str]
     return dupes
 
 
+# ── Posting identity across sources ─────────────────────────────────────────
+#
+# One job reaches the /internships flow through several digests and GitHub repos
+# that share no id, so "<title> <company>|<city>" is what they have in common.
+# As with the keys above, err toward "different": a false merge lets one ❌ mark
+# a real internship read, while a missed merge only checks a posting twice.
+
+# Sources spell the same employer and role slightly differently ("TRC" vs "TRC
+# Companies", "Software Engineering Intern" vs "Software Engineer Intern").
+# Suffixes after " - " are NOT dropped: "Software Engineer Intern - Backend"
+# and "- Fullstack" are separate postings.
+_COMPANY_SUFFIX_RE = re.compile(
+    r"(?:\s+(?:inc|ltd|llc|corp|corporation|co|company|companies|group"
+    r"|technologies|financial|limited))+$")
+_ENGINEERING_RE = re.compile(r"\bengineering\b")
+# Only the plain "Summer 2027" form: TARGET_TERM_REGEX allows words between the
+# season and the year, so removing its matches could erase the title itself.
+_TERM_IN_TITLE_RE = re.compile(
+    rf"\b(?:summer|[ée]t[ée])\s*['’]?(?:{TARGET_YEAR[:2]})?{_YY}\b", re.IGNORECASE)
+
+
+def posting_name(title_and_company: str) -> str:
+    """Comparable "<title> <company>", in that order so the company suffix is
+    what ends the string. The target term goes because some sources put it in
+    the title and others don't; any other term stays and keeps them apart."""
+    name = _normalize_key_part(_TERM_IN_TITLE_RE.sub(" ", title_and_company or ""))
+    return _ENGINEERING_RE.sub("engineer", _COMPANY_SUFFIX_RE.sub("", name))
+
+
+def location_city(location: str) -> str:
+    """The part of a location before its work mode and first comma, normalized:
+    "Montréal, QC (Hybrid)" -> "montreal"."""
+    return _normalize_key_part((location or "").split("(", 1)[0].split(",", 1)[0])
+
+
+def posting_identity(title_and_company: str, location: str) -> str | None:
+    """Identity shared across sources, or None when a part is missing. None
+    means the posting never merges with another source."""
+    name, city = posting_name(title_and_company), location_city(location)
+    return f"{name}|{city}" if name and city else None
+
+
+def listing_identities(company: str, title: str, locations: list[str]) -> list[str]:
+    """One identity per city of a GitHub listing."""
+    found = (posting_identity(f"{title} {company}", loc) for loc in locations)
+    return list(dict.fromkeys(i for i in found if i))
+
+
+# Intern Insider links end on a sign-in wall, so its postings can't be opened.
+SIGN_IN_WALL_HOSTS = ("ct.sendgrid.net", "interninsider.me")
+
+
 RECRUITER_SENDER_HINTS = (
     "talent@", "careers@", "career@", "hr@", "recruiter@", "recruiting@",
     "hiring@", "jobs@", "noreply@", "no-reply@",

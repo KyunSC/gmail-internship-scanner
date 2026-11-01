@@ -35,11 +35,15 @@ from scanner import (
     _body_mentions_software,
     _mentions_excluded_role,
     _mentions_location,
-    _normalize_key_part,
     export_json,
+    listing_identities,
+    posting_name,
 )
 
 STATE_PATH = Path(__file__).parent / ".github_seen.json"
+# A seen name stops hiding a listing under a new URL dated this long after it:
+# that's a repost, not another repo's copy.
+REPOST_AFTER_DAYS = 30
 
 # format "json": a listings.json array (Simplify's schema, or vanshb03's with a
 # yearless `season` that default_year completes). format "markdown": a README
@@ -262,23 +266,14 @@ def _normalize_url(url: str) -> str:
                        parts.path.rstrip("/"), urlencode(query), ""))
 
 
-# Repos spell the same employer and role slightly differently ("TRC" vs "TRC
-# Companies", "Software Engineering Intern" vs "Software Engineer Intern").
-# Suffixes after " - " are NOT dropped: "Software Engineer Intern - Backend"
-# and "- Fullstack" are separate postings.
-_COMPANY_SUFFIX_RE = re.compile(
-    r"(?:\s+(?:inc|ltd|llc|corp|corporation|co|company|companies|group"
-    r"|technologies|financial|limited))+$")
-_ENGINEERING_RE = re.compile(r"\bengineering\b")
-
-
 def listing_keys(listing: dict) -> list[str]:
-    """Every identity a listing is known by. Company + title catches the same
-    role listed twice, allowing for small spelling differences; the apply URL
-    catches it when the names differ more than that."""
-    company = _COMPANY_SUFFIX_RE.sub("", _normalize_key_part(listing["company"]))
-    title = _ENGINEERING_RE.sub("engineer", _normalize_key_part(listing["title"]))
-    keys = [f"{company}|{title}"]
+    """Every identity a listing is known by. A name key per city catches the
+    same role listed twice, allowing for small spelling differences, and keeps
+    a same-titled role in another city apart; the apply URL catches it when the
+    names differ more than that. With no usable location, the name alone."""
+    company, title = listing["company"], listing["title"]
+    keys = (listing_identities(company, title, listing["locations"])
+            or [posting_name(f"{title} {company}")])
     if listing["url"]:
         keys.append(f"url:{_normalize_url(listing['url'])}")
     return keys
@@ -307,13 +302,26 @@ def save_state(state: dict) -> None:
 
 # ── Watch ───────────────────────────────────────────────────────────────────
 
+def _is_seen(keys: list[str], listing: dict, seen: dict[str, float]) -> bool:
+    """A seen URL always hides a listing. A seen name hides it only until the
+    listing dates from REPOST_AFTER_DAYS or more after that name was seen."""
+    for key in keys:
+        if key in seen and (key.startswith("url:") or
+                            listing["date_posted"] - seen[key] < REPOST_AFTER_DAYS * 86400):
+            return True
+    return False
+
+
 def watch(days: int = 30, anywhere: bool = False, show_all: bool = False,
           mark: bool = True) -> tuple[list[dict], dict[str, str]]:
     """Fetch every source and return (listings to show, status per source).
 
     An ETag is reused only under the same filters it was saved with: after a
     304 nothing is re-filtered, so widening the filters with a stale ETag would
-    silently hide listings the old filters dropped."""
+    silently hide listings the old filters dropped.
+
+    Marking refreshes the name keys of what was shown, so a repost's copy in
+    another repo isn't new again next run."""
     state = load_state()
     now = time.time()
     filters = {"days": days, "anywhere": anywhere}
@@ -347,13 +355,16 @@ def watch(days: int = 30, anywhere: bool = False, show_all: bool = False,
         fetched[src["name"]] = new_etag
         statuses[src["name"]] = "updated"
 
-    shown = [l for keys, l in matches
-             if show_all or not any(k in state["seen"] for k in keys)]
+    shown = [l for keys, l in matches if show_all or not _is_seen(keys, l, state["seen"])]
     shown.sort(key=lambda l: l["date_posted"], reverse=True)
 
     if mark:
         for key in matched_keys:
             state["seen"].setdefault(key, now)
+        for listing in shown:
+            for key in listing_keys(listing):
+                if not key.startswith("url:"):
+                    state["seen"][key] = now
         for name, etag in fetched.items():
             state["sources"][name] = {"etag": etag, "filters": filters, "fetched_at": now}
         save_state(state)

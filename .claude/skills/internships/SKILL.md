@@ -3,6 +3,7 @@ name: internships
 description: Go through unread internship emails and new GitHub postings, check each posting in Chrome (claude-in-chrome MCP) against the filter and cli/profile.md, mark read only the emails in which no posting works, and summarize the jobs that match or almost match.
 argument-hint: "[--days N] [--all]"
 disable-model-invocation: true
+model: opus
 ---
 
 # /internships

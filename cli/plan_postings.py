@@ -3,7 +3,8 @@ Plan the Chrome pass over unread job-alert digests, read-only.
 
 Splits each unread aggregator email into its postings, marks each posting
 "skip" (with the reason) or "check", and attaches the posting's own link from
-the email's HTML. The same posting repeated across digests is checked once.
+the email's HTML. The same posting repeated across digests is checked once,
+and so is one sent by two senders when its title, company and city agree.
 Never changes Gmail: emails are marked read later by
 .claude/skills/verify-postings/mark_read.py, and only once Chrome has found
 that none of an email's postings work.
@@ -18,6 +19,7 @@ import base64
 import json
 import re
 import time
+from collections import defaultdict
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -25,6 +27,7 @@ from urllib.parse import parse_qs, urlsplit
 from scanner import (
     AGGREGATOR_SENDERS,
     BOLD, DIM, RESET,
+    SIGN_IN_WALL_HOSTS,
     TARGET_TERM_REGEX,
     _body_mentions_internship,
     _body_mentions_software,
@@ -33,6 +36,7 @@ from scanner import (
     _is_indeed_noise_sender,
     _is_linkedin_noise_sender,
     _is_off_target_term,
+    _location_start,
     _mentions_excluded_role,
     _mentions_location,
     _normalize_body,
@@ -40,6 +44,7 @@ from scanner import (
     _subject_mentions_internship,
     aggregator_query,
     get_gmail_service,
+    posting_identity,
 )
 
 PLAN_PATH = Path(__file__).parent / ".postings_plan.json"
@@ -62,6 +67,20 @@ _LINKEDIN_JOB_RE = re.compile(r"https://www\.linkedin\.com/(?:comm/)?jobs/view/(
 # drops its posting age).
 _MATCH_PREFIX = 40
 _MIN_MATCH = 12
+# "Company 4.1 ★ Title City $40K (Glassdoor Est.) 6d": what follows the city.
+_GLASSDOOR_CARD_RE = re.compile(r"(?P<company>.+?)\s+\d\.\d\s*★\s*(?P<rest>.+)")
+_GLASSDOOR_LOCATION_END_RE = re.compile(
+    r"\s+(?:(?:CA)?\$|Easy Apply|Just posted|\d+[dh]\+?(?!\w))", re.IGNORECASE)
+# "<title> <company> / 11-50 Employees | In office, Montreal | …"
+_WELLFOUND_CARD_RE = re.compile(
+    r"(?P<head>.+?)\s*/\s*[\d,+\-–\s]*Employees\s*\|\s*(?P<location>[^|]+?)\s*\|")
+# "Toronto, Ontario, Canada": every Intern Insider location has all three parts.
+_INTERNINSIDER_LOCATION_RE = re.compile(
+    r"[^,]+,\s*(?:ontario|qu[eé]bec|british columbia|alberta|manitoba|saskatchewan"
+    r"|nova scotia|new brunswick|newfoundland(?: and labrador)?|prince edward island)"
+    r",\s*canada\b", re.IGNORECASE)
+# Job ids from these boards are postings in the board's own words.
+_BOARD_KEY_PREFIXES = ("linkedin:", "glassdoor:")
 
 
 class _LinkExtractor(HTMLParser):
@@ -180,9 +199,68 @@ def assign_links(chunks: list[str], links: list[tuple[str, str]]) -> dict[int, l
     return out
 
 
-def posting_key(sender: str, chunk: str, links: list[tuple[str, str]]) -> str:
+def _title_span(text: str, links: list[tuple[str, str]]) -> re.Match | None:
+    """Where the first link's title sits in text. Link text can run on past
+    the title ("Title Company · Montreal, QC"), so it stops at the "·"."""
+    for link_text, _ in links:
+        title = " ".join(link_text.split("·", 1)[0].split())
+        m = re.search(re.escape(title), text, re.IGNORECASE) if title else None
+        if m:
+            return m
+    return None
+
+
+def card_identity(sender: str, chunk: str, links: list[tuple[str, str]]) -> str | None:
+    """The identity shared with other senders, or None when this card's title,
+    company or city can't be told apart reliably. None never merges, so every
+    doubtful shape lands there. Unknown cities ("Richmond Hill") stay in the
+    name, which only stops a merge."""
+    s = (sender or "").lower()
+    text = " ".join(chunk.split())
+    if "linkedin.com" in s:
+        if "·" not in text:
+            return None
+        head, tail = text.split("·", 1)
+        # Text before the link's title is a neighbour's, not this card's.
+        m = _title_span(head, links)
+        return posting_identity(head[m.start():] if m else head, tail)
+    if "glassdoor" in s:
+        m = _GLASSDOOR_CARD_RE.fullmatch(text)
+        if not m:
+            return None
+        rest = m["rest"]
+        start = _location_start(rest)
+        if not start or not _body_mentions_internship(rest[:start]):
+            return None  # a location inside the title cut it short
+        location = _GLASSDOOR_LOCATION_END_RE.split(rest[start:], maxsplit=1)[0]
+        return posting_identity(f"{rest[:start]} {m['company']}", location)
+    if "wellfound.com" in s:
+        m = _WELLFOUND_CARD_RE.search(text)
+        if not m:
+            return None
+        title = _title_span(m["head"], links)
+        location = m["location"].split(",", 1)[-1]  # after the work mode
+        return posting_identity(m["head"][title.start():] if title else m["head"], location)
+    if "interninsider.me" in s:
+        text = text.rstrip(" ·")
+        # A link holding only the title says where it ends. One wrapping the
+        # whole card, the usual shape, doesn't, so the location must fit exactly:
+        # a title like "Intern Montreal, Backend" can't pass for a city.
+        title = _title_span(text, links)
+        lead, after = (title.start(), title.end()) if title and title.end() < len(text) else (0, 0)
+        start = _location_start(text[after:])
+        if not start or not _INTERNINSIDER_LOCATION_RE.match(text, after + start):
+            return None
+        return posting_identity(text[lead:after + start], text[after + start:])
+    return None
+
+
+def posting_key(sender: str, chunk: str, links: list[tuple[str, str]],
+                identity: str | None = None) -> str:
     """Identity of a posting across digests: the job id when the link has one,
-    else the sender family plus the link (or posting) text."""
+    else the sender family plus the card's identity or, failing that, its whole
+    text. Never the link text alone: most senders' links hold only the title,
+    and two companies can share one."""
     for _, href in links:
         m = _LINKEDIN_JOB_RE.match(href)
         if m:
@@ -192,8 +270,7 @@ def posting_key(sender: str, chunk: str, links: list[tuple[str, str]]) -> str:
             return f"glassdoor:{jl[0]}"
     family = next((d for d in AGGREGATOR_SENDERS if d in (sender or "").lower()),
                   (sender or "").lower())
-    basis = links[0][0] if links else chunk
-    return f"{family}|{' '.join(_norm(basis).split())[:80]}"
+    return f"{family}|{' '.join(_norm(identity or chunk).split())[:SNIPPET_CHARS]}"
 
 
 def _title_says_internship(links: list[tuple[str, str]]) -> bool:
@@ -244,25 +321,66 @@ def plan_email(msg_id: str, sender: str, subject: str, date: str, body: str,
         own = links.get(i, [])
         if reason is None and not _title_says_internship(own):
             reason = "not an internship (title)"
+        identity = card_identity(sender, chunk, own)
         postings.append({
             "text": chunk[:SNIPPET_CHARS],
             "skip": reason,
             "links": [{"text": t[:SNIPPET_CHARS], "url": u} for t, u in own],
-            "key": posting_key(sender, chunk, own),
+            "key": posting_key(sender, chunk, own, identity),
+            "identity": identity,
         })
     return {"id": msg_id, "from": sender, "subject": subject, "date": date,
             "postings": postings}
 
 
+def _link_rank(entry: dict) -> int:
+    """Which copy of a merged posting gets checked, lowest first: LinkedIn goes
+    to the fetcher, a sign-in wall or a missing link is ❓ without opening."""
+    if entry["key"].startswith("linkedin:"):
+        return 0
+    if not entry["links"]:
+        return 3
+    host = (urlsplit(entry["links"][0]["url"]).hostname or "").lower()
+    return 2 if any(host == d or host.endswith("." + d) for d in SIGN_IN_WALL_HOSTS) else 1
+
+
+def merge_across_senders(postings: dict[str, dict]) -> dict[str, str]:
+    """Fold postings that share an identity into the copy _link_rank prefers,
+    in place, and return {absorbed key: winner's key}.
+
+    A group holding two job ids from one board is left alone: that board calls
+    them separate postings, and employers post one title twice for different
+    terms, so a ❌ on one must not mark the other's email read."""
+    groups: dict[str, list[dict]] = defaultdict(list)
+    for entry in postings.values():
+        if entry["identity"]:
+            groups[entry["identity"]].append(entry)
+    absorbed: dict[str, str] = {}
+    for group in groups.values():
+        boards = [e["key"].split(":", 1)[0] for e in group
+                  if e["key"].startswith(_BOARD_KEY_PREFIXES)]
+        if len(group) < 2 or len(boards) != len(set(boards)):
+            continue
+        winner = min(group, key=_link_rank)  # ties go to the first seen
+        for entry in group:
+            if entry is not winner:
+                winner["merged_keys"].append(entry["key"])
+                absorbed[entry["key"]] = winner["key"]
+                del postings[entry["key"]]
+    return absorbed
+
+
 def build_plan(planned: list[dict], days: int, unread_only: bool,
                now: float | None = None) -> dict:
     """Fold per-email plans into one: unique postings to check (each listing
-    the emails it appears in) and, per email, its checks and skips."""
+    the emails it appears in) and, per email, its checks and skips. Postings
+    fold by key within a sender family, then by identity across senders (see
+    merge_across_senders), and ids are given last so they run unbroken."""
     now = time.time() if now is None else now
     postings: dict[str, dict] = {}
-    emails = []
+    folded = []
     for e in planned:
-        check_ids, skipped = [], []
+        check_keys, skipped = [], []
         for p in e["postings"]:
             if p["skip"]:
                 skipped.append({"text": p["text"][:120], "reason": p["skip"]})
@@ -270,21 +388,32 @@ def build_plan(planned: list[dict], days: int, unread_only: bool,
             entry = postings.get(p["key"])
             if entry is None:
                 entry = postings[p["key"]] = {
-                    "id": f"p{len(postings) + 1}", "key": p["key"], "text": p["text"],
-                    "links": p["links"], "emails": []}
-            elif not entry["links"] and p["links"]:
-                entry["links"] = p["links"]
-            if e["id"] not in entry["emails"]:
-                entry["emails"].append(e["id"])
-            if entry["id"] not in check_ids:
-                check_ids.append(entry["id"])
+                    "key": p["key"], "identity": p.get("identity"), "text": p["text"],
+                    "links": p["links"], "emails": [], "merged_keys": []}
+            else:
+                entry["identity"] = entry["identity"] or p.get("identity")
+                if not entry["links"] and p["links"]:
+                    entry["links"] = p["links"]
+            check_keys.append(p["key"])
+        folded.append((e, check_keys, skipped))
+
+    absorbed = merge_across_senders(postings)
+    final = [{"id": f"p{n}", **entry} for n, entry in enumerate(postings.values(), 1)]
+    by_key = {p["key"]: p for p in final}
+
+    emails = []
+    for e, check_keys, skipped in folded:
+        winners = dict.fromkeys(absorbed.get(k, k) for k in check_keys)
+        check_ids = [by_key[k]["id"] for k in winners]
+        for k in winners:
+            by_key[k]["emails"].append(e["id"])
         hold = not check_ids and _subject_hold(e["subject"])
         emails.append({"id": e["id"], "from": e["from"], "subject": e["subject"],
                        "date": e["date"], "check": check_ids, "skipped": skipped,
                        "all_skipped": not check_ids,
                        "hold": "subject names a Summer 2027 software internship" if hold else None})
     return {"generated_at": now, "days": days, "unread_only": unread_only,
-            "postings": list(postings.values()), "emails": emails}
+            "postings": final, "emails": emails}
 
 
 # ── Gmail (read-only) ───────────────────────────────────────────────────────
@@ -326,6 +455,7 @@ def display(plan: dict, path: Path = PLAN_PATH) -> None:
     print(f"\n{'='*70}")
     print(f"  {len(emails)} email(s) · {len(postings)} unique posting(s) to check in Chrome")
     print(f"  {len(skipped_only)} email(s) where every posting was skipped · {len(held)} held on subject")
+    print(f"  {sum(len(p['merged_keys']) for p in postings)} duplicate(s) merged across senders")
     print(f"{'='*70}\n")
     for p in postings:
         link = p["links"][0]["url"] if p["links"] else "(no link — will be ❓)"

@@ -15,3 +15,7 @@ cli/profile.md
 cli/.github_new.json
 cli/.postings_plan.json
 no-chrome-mcp/venv
+.claude/agents/
+cli/.internships_handoff.md
+cli/.browsing_locks/
+cli/.work_batches.jsonl

@@ -298,7 +298,7 @@ venv/bin/python github_watcher.py -o gh.json   # also export shown postings as J
 venv/bin/python github_watcher.py --reset      # forget seen postings
 ```
 
-The first run shows every current match. After that, a repo that hasn't changed answers with HTTP 304 via its saved ETag, so a quiet re-run downloads nothing. A role listed in several repos is shown once — matched by apply link, or by company + title allowing small spelling differences ("TRC" vs "TRC Companies"). Sources live in `SOURCES` at the top of the file; add another repo there if it publishes `listings.json` or a README table with Company / Role / Location / Apply / Date Posted columns.
+The first run shows every current match. After that, a repo that hasn't changed answers with HTTP 304 via its saved ETag, so a quiet re-run downloads nothing. A role listed in several repos is shown once — matched by apply link, or by company + title + city allowing small spelling differences ("TRC" vs "TRC Companies"). A new link under an already-seen name counts as new only when posted 30+ days after that name was seen. Sources live in `SOURCES` at the top of the file; add another repo there if it publishes `listings.json` or a README table with Company / Role / Location / Apply / Date Posted columns.
 
 Most negarprh postings don't say which term they're for. They're shown labelled `[term not stated]`, and many turn out to be Fall or Winter roles, so check the posting before applying (`/internships` does this in Chrome).
 
@@ -308,8 +308,8 @@ Most negarprh postings don't say which term they're for. They're shown labelled 
 
 In Claude Code, started at the project root, `/internships` (optionally `--days N` / `--all`) goes through unread job-alert emails and new GitHub postings with the Claude in Chrome extension:
 
-1. `plan_postings.py` reads the unread digests **without changing Gmail**. It splits each one into postings, decides per posting whether to skip it (not an internship, not software, not in Canada, QA role, Winter/Fall term) or check it, and attaches the posting's own link. A posting repeated across digests is checked once.
-2. `github_watcher.py` lists new GitHub postings.
+1. `plan_postings.py` reads the unread digests **without changing Gmail**. It splits each one into postings, decides per posting whether to skip it (not an internship, not software, not in Canada, QA role, Winter/Fall term) or check it, and attaches the posting's own link. A posting repeated across digests or senders is checked once, matched on title, company and city, using the most checkable link.
+2. `github_watcher.py` lists new GitHub postings. One that repeats a Gmail posting is merged into it and not checked separately; its link is used only if the email's can't be opened.
 3. Claude opens each posting to check in Chrome and judges it against the filter and `cli/profile.md`: ✅ Match, 🟡 Almost (one soft point off, e.g. no term stated), ❌ Mismatch, ❓ Unsure.
 4. `mark_read.py` marks an email read only if every posting in it was skipped or ❌. Anything else stays unread.
 5. It ends with a summary of the matches and almost-matches, and a **To apply** list.

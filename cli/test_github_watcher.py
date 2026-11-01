@@ -187,7 +187,7 @@ class MarkdownParseTests(unittest.TestCase):
                 gw.fetch_source(NEGAR, None)
 
 
-class WatchStateTests(unittest.TestCase):
+class WatchTestCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -201,6 +201,8 @@ class WatchStateTests(unittest.TestCase):
         with patch.object(gw.requests, "get", side_effect=fake):
             return gw.watch(**kwargs)
 
+
+class WatchStateTests(WatchTestCase):
     def test_first_run_shows_all_then_304_shows_none(self):
         fake = FakeGitHub()
         shown, statuses = self.run_watch(fake)
@@ -268,6 +270,84 @@ class WatchStateTests(unittest.TestCase):
             shown, _ = self.run_watch(fake, **kwargs)
             self.assertEqual({s for _, s in fake.sent}, {None}, kwargs)
             self.assertEqual({l["company"] for l in shown} - EXPECTED, extra - EXPECTED, kwargs)
+
+
+TITLE = "Software Developer Intern"
+
+
+def row_at(city, n, company="Citco", location=None):
+    return simplify_row(TITLE, company, [location or f"{city}, Canada"],
+                        url=f"https://jobs.example/citco/{n}")
+
+
+class IdentityTests(WatchTestCase):
+    """One posting per role and city, and reposts surface. Each run gets new
+    ETags, so nothing is skipped as a 304."""
+
+    def setUp(self):
+        super().setUp()
+        self.runs = 0
+
+    def run_rows(self, simplify=(), vansh=()):
+        self.runs += 1
+        rows = {SIMPLIFY["url"]: list(simplify), VANSH["url"]: list(vansh),
+                NEGAR["url"]: NEGAR_README}
+        etags = {s["url"]: f'"run{self.runs}-{s["name"]}"' for s in TEST_SOURCES}
+        shown, _ = self.run_watch(FakeGitHub(rows=rows, etags=etags))
+        return [l["url"] for l in shown if l["source"] != "negar"]
+
+    def age_seen(self, days):
+        state = gw.load_state()
+        state["seen"] = {k: t - days * 86400 for k, t in state["seen"].items()}
+        gw.save_state(state)
+
+    def test_same_title_in_two_cities_are_two_postings(self):
+        shown = self.run_rows([row_at("Toronto", 1), row_at("Vancouver", 2)])
+        self.assertEqual(len(shown), 2)
+
+    def test_same_city_across_repos_is_one_posting(self):
+        shown = self.run_rows([row_at("Toronto", 1)],
+                              [vansh_row(TITLE, "Citco Inc", ["Toronto, ON"],
+                                         url="https://jobs.example/citco/2")])
+        self.assertEqual(shown, ["https://jobs.example/citco/1"])
+
+    def test_multi_city_listing_overlapping_a_city_is_one_posting(self):
+        both = simplify_row(TITLE, "Citco", ["Toronto, ON, Canada", "Montreal, QC, Canada"],
+                            url="https://jobs.example/citco/1")
+        shown = self.run_rows([both], [vansh_row(TITLE, "Citco", ["Montreal, Canada"],
+                                                 url="https://jobs.example/citco/2")])
+        self.assertEqual(shown, ["https://jobs.example/citco/1"])
+
+    def test_no_location_keys_on_name_alone(self):
+        listing = gw.normalize_listing(simplify_row(TITLE, "Citco", [], url="https://x.example/1"), SIMPLIFY)
+        self.assertEqual(gw.listing_keys(listing),
+                         ["software developer intern citco", "url:https://x.example/1"])
+
+    def test_seen_url_stays_hidden_however_late_its_date(self):
+        self.run_rows([row_at("Toronto", 1)])
+        self.age_seen(gw.REPOST_AFTER_DAYS + 10)
+        self.assertEqual(self.run_rows([row_at("Toronto", 1)]), [])
+
+    def test_repost_under_new_url_is_shown_once(self):
+        self.run_rows([row_at("Toronto", 1)])
+        self.age_seen(gw.REPOST_AFTER_DAYS + 1)
+        self.assertEqual(self.run_rows([row_at("Toronto", 2)]), ["https://jobs.example/citco/2"])
+
+        copy = vansh_row(TITLE, "Citco", ["Toronto, ON"], url="https://jobs.example/citco/3")
+        self.assertEqual(self.run_rows([row_at("Toronto", 2)], [copy]), [])
+
+    def test_new_url_soon_after_the_name_stays_hidden(self):
+        self.run_rows([row_at("Toronto", 1)])
+        self.age_seen(gw.REPOST_AFTER_DAYS - 10)
+        self.assertEqual(self.run_rows([row_at("Toronto", 2)]), [])
+
+    def test_state_from_before_city_keys_keeps_seen_urls_hidden(self):
+        row = row_at("Toronto", 1)
+        gw.save_state({"sources": {}, "seen": {
+            f"citco|{TITLE.lower()}": NOW - 90 * 86400,
+            f"url:{row['url']}": NOW - 90 * 86400,
+        }})
+        self.assertEqual(self.run_rows([row]), [])
 
 
 if __name__ == "__main__":
