@@ -13,15 +13,17 @@ other software or location keywords.
 
 import sys
 
-from scanner import (
-    _all_intern_listings_excluded,
-    _OTHER_TERM_REGEX,
-    _clean_interninsider_body,
-    _has_internship_signal,
-    _is_aggregator,
-    _is_off_target_term,
-    _is_qualifying_listing,
-    _split_aggregator_listings,
+from digests import (
+    all_intern_listings_excluded,
+    clean_interninsider_body,
+    has_internship_signal,
+    split_aggregator_listings,
+)
+from rules import (
+    OTHER_TERM_REGEX,
+    is_aggregator,
+    is_off_target_term,
+    is_qualifying_listing,
 )
 
 SENDER = "Intern Insider <alerts@interninsider.me>"
@@ -121,13 +123,13 @@ def main() -> int:
 
     # 1. The sender is an aggregator, which is what routes it to the
     #    per-listing intern + software + location + season gate.
-    check(failures, _is_aggregator(SENDER),
+    check(failures, is_aggregator(SENDER),
           "interninsider.me is not recognized as an aggregator")
 
     # 2. Chrome is stripped: neither "Summer 2027" echo survives cleaning, and
     #    the "+ N more, open in Intern Insider to view" trailer goes too — the
     #    literal "Intern Insider" in it reads as an intern keyword.
-    cleaned = _clean_interninsider_body(digest(CALGARY_SWE, truncated=4))
+    cleaned = clean_interninsider_body(digest(CALGARY_SWE, truncated=4))
     check(failures, "Summer 2027" not in cleaned,
           f"alert-name echo survived cleaning: {cleaned!r}")
     check(failures, "Intern Insider" not in cleaned,
@@ -136,7 +138,7 @@ def main() -> int:
           f"cleaning ate the listing: {cleaned!r}")
 
     # 3. Cards split one-per-listing on their posting age.
-    chunks = _split_aggregator_listings(SENDER, digest(CALGARY_SWE, VANCOUVER_SWE))
+    chunks = split_aggregator_listings(SENDER, digest(CALGARY_SWE, VANCOUVER_SWE))
     check(failures, len(chunks) == 2,
           f"expected 2 chunks, got {len(chunks)}: {chunks}")
     check(failures, all("just now" not in c for c in chunks),
@@ -145,9 +147,9 @@ def main() -> int:
     # 4. A digest with no qualifying card stays excluded, and termless cards
     #    are not off-target: only an explicit Winter or Fall term is.
     body = digest(SEATTLE_SWE, AUSTIN_SWE)
-    check(failures, _all_intern_listings_excluded(SENDER, body),
+    check(failures, all_intern_listings_excluded(SENDER, body),
           "digest with no qualifying card was kept")
-    check(failures, not any(_is_off_target_term(c) for c in chunks),
+    check(failures, not any(is_off_target_term(c) for c in chunks),
           f"a termless card was judged off-target: {chunks}")
 
     # 5. Out-of-country internships are dropped on location, which the
@@ -155,33 +157,33 @@ def main() -> int:
     #    Montreal surface and pass the season gate: their cards state no term.
     for label, card in (("Seattle", SEATTLE_SWE), ("Austin", AUSTIN_SWE)):
         b = digest(card)
-        check(failures, not _has_internship_signal("1 new match", b, SENDER),
+        check(failures, not has_internship_signal("1 new match", b, SENDER),
               f"{label} internship surfaced despite the location filter")
     for label, card in (("Calgary", CALGARY_SWE), ("Vancouver", VANCOUVER_SWE)):
         b = digest(card)
-        check(failures, _has_internship_signal("1 new match", b, SENDER),
+        check(failures, has_internship_signal("1 new match", b, SENDER),
               f"{label} internship was dropped despite being in Canada")
-        check(failures, not _all_intern_listings_excluded(SENDER, b),
+        check(failures, not all_intern_listings_excluded(SENDER, b),
               f"termless {label} card was excluded")
 
     # 6. Toronto business-strategy roles are dropped — not on location any
     #    more, but because nothing in the card is software. The LLM arm once
     #    kept one of these.
     b = digest(TORONTO_STRATEGY)
-    check(failures, not _has_internship_signal("1 new match", b, SENDER),
+    check(failures, not has_internship_signal("1 new match", b, SENDER),
           "Toronto strategy-analyst role surfaced")
 
     # 7. An explicit Summer 2027 card and a termless one both qualify; the
     #    non-software card does not.
     good = digest(MONTREAL_SWE, CALGARY_SWE, TORONTO_STRATEGY)
-    check(failures, _has_internship_signal("3 new matches", good, SENDER),
+    check(failures, has_internship_signal("3 new matches", good, SENDER),
           "digest containing a Montreal Summer 2027 internship was dropped")
-    check(failures, not _all_intern_listings_excluded(SENDER, good),
+    check(failures, not all_intern_listings_excluded(SENDER, good),
           "on-target Montreal listing was rejected by the season gate")
-    check(failures, _all_intern_listings_excluded(SENDER, digest(HIVER, alert="Winter 2027")),
+    check(failures, all_intern_listings_excluded(SENDER, digest(HIVER, alert="Winter 2027")),
           "Hiver 2027 card passed the season gate")
-    qualifying = [c for c in _split_aggregator_listings(SENDER, good)
-                  if _is_qualifying_listing(c) and not _is_off_target_term(c)]
+    qualifying = [c for c in split_aggregator_listings(SENDER, good)
+                  if is_qualifying_listing(c) and not is_off_target_term(c)]
     check(failures, len(qualifying) == 2 and "Nimbus Labs" in qualifying[0]
           and "Hexagon" in qualifying[1],
           f"expected the Nimbus Labs and Hexagon listings to qualify, got {qualifying}")
@@ -189,44 +191,44 @@ def main() -> int:
     # 8. Weekly newsletters from the same domain degrade to one chunk instead of
     #    shattering on the "2 days ago" that appears in their prose.
     check(failures,
-          _split_aggregator_listings(SENDER, NEWSLETTER_BODY) == [NEWSLETTER_BODY],
+          split_aggregator_listings(SENDER, NEWSLETTER_BODY) == [NEWSLETTER_BODY],
           "marketing newsletter was split as if it were a card digest")
 
     # Termless qualifying cards are surfaced and kept, whatever the alert is
     # named; per-listing gates stay mandatory.
     for card in (LYFT, PWC_SERVICE, PWC_PRIVACY, BREE_COOP):
-        check(failures, _has_internship_signal("1 new match", digest(card), SENDER),
+        check(failures, has_internship_signal("1 new match", digest(card), SENDER),
               f"qualifying card has no internship signal: {card}")
-        check(failures, not _all_intern_listings_excluded(SENDER, digest(card)),
+        check(failures, not all_intern_listings_excluded(SENDER, digest(card)),
               f"termless card was excluded: {card}")
-    check(failures, not _all_intern_listings_excluded(SENDER, digest(LYFT, alert="Montreal SWE")),
+    check(failures, not all_intern_listings_excluded(SENDER, digest(LYFT, alert="Montreal SWE")),
           "termless Lyft was excluded under a non-target alert name")
-    check(failures, not _all_intern_listings_excluded(SENDER, digest(MONTREAL_SWE, alert="Montreal SWE")),
+    check(failures, not all_intern_listings_excluded(SENDER, digest(MONTREAL_SWE, alert="Montreal SWE")),
           "non-target name blocked explicit target")
     for card in (HIVER, SEATTLE_SWE, AUSTIN_SWE,
                  "Software Developer Nimbus Labs Montreal, Quebec, Canada Build backend services",
                  "Software QA Intern Nimbus Labs Montreal, Quebec, Canada Build backend services"):
-        check(failures, _all_intern_listings_excluded(SENDER, digest(card)),
+        check(failures, all_intern_listings_excluded(SENDER, digest(card)),
               f"card bypassed a listing gate: {card}")
-    check(failures, not _is_off_target_term(LYFT), "termless card excluded")
-    check(failures, not _is_off_target_term("Winter 2027 and Summer 2027 Software Intern"),
+    check(failures, not is_off_target_term(LYFT), "termless card excluded")
+    check(failures, not is_off_target_term("Winter 2027 and Summer 2027 Software Intern"),
           "explicit target lost precedence")
 
-    chunks = _split_aggregator_listings(SENDER, digest(TECHNOLOGY_STRATEGY, PWC_PRIVACY,
+    chunks = split_aggregator_listings(SENDER, digest(TECHNOLOGY_STRATEGY, PWC_PRIVACY,
                                                      ages=["1h ago", "just now"]))
     check(failures, chunks == [TECHNOLOGY_STRATEGY, PWC_PRIVACY],
           f"abbreviated age merged cards or leaked text: {chunks}")
-    check(failures, not _is_qualifying_listing(TECHNOLOGY_STRATEGY), "Technology Strategy unexpectedly qualifies")
-    check(failures, _is_qualifying_listing(PWC_PRIVACY), "Cyber and Privacy unexpectedly fails")
+    check(failures, not is_qualifying_listing(TECHNOLOGY_STRATEGY), "Technology Strategy unexpectedly qualifies")
+    check(failures, is_qualifying_listing(PWC_PRIVACY), "Cyber and Privacy unexpectedly fails")
     ages = [f"1{unit} ago" for unit in ("s", "m", "h", "d", "w", "mo")]
     ages += [f"2 {unit}s ago" for unit in ("second", "minute", "hour", "day", "week", "month")]
     ages += [f"1 {unit} ago" for unit in ("second", "minute", "hour", "day", "week", "month")]
     ages += ["just now", "yesterday", "3 h ago", "4 mo ago"]
     for age in ages:
-        check(failures, _split_aggregator_listings(SENDER, digest(LYFT, PWC_PRIVACY, ages=[age, age]))
+        check(failures, split_aggregator_listings(SENDER, digest(LYFT, PWC_PRIVACY, ages=[age, age]))
               == [LYFT, PWC_PRIVACY], f"splitter failed {age!r}")
     for prose in ("word1h ago", "1h agog", "unjust now", "yesterdays", "word2 days ago"):
-        check(failures, _split_aggregator_listings(SENDER, digest(prose)) == [prose],
+        check(failures, split_aggregator_listings(SENDER, digest(prose)) == [prose],
               f"splitter matched inside a word: {prose}")
     try:
         digest(LYFT, ages=[])
@@ -255,9 +257,9 @@ def main() -> int:
     negatives += [f"{code}{sep}{year}" for code in ("S", "SU")
                   for year in ("27", "2027") for sep in ("", " ", "-", " - ", "–")]
     for text in positives:
-        check(failures, bool(_OTHER_TERM_REGEX.search(text)), f"other-term regex missed {text!r}")
+        check(failures, bool(OTHER_TERM_REGEX.search(text)), f"other-term regex missed {text!r}")
     for text in negatives:
-        check(failures, not _OTHER_TERM_REGEX.search(text), f"other-term regex falsely matched {text!r}")
+        check(failures, not OTHER_TERM_REGEX.search(text), f"other-term regex falsely matched {text!r}")
     for text, excluded in ((HIVER, True), ("W27", True), ("F2026", True),
                            ("Fall Co-op", True), ("Winter internship", True),
                            ("Stage d'automne", True), ("Fall '26", True),
@@ -267,13 +269,13 @@ def main() -> int:
                            ("Winter 2027 and Summer 2027 Software Intern", False),
                            ("Responsibilities fall under the 2027 roadmap", False),
                            ("Winter", False), ("Fall", False), ("wintergreen 2027", False)):
-        check(failures, _is_off_target_term(text) == excluded,
+        check(failures, is_off_target_term(text) == excluded,
               f"season decision incorrect for {text!r}")
 
     # Only Canadian locations qualify; "remote" in a US listing's blurb does not.
-    check(failures, not _is_qualifying_listing(SEATTLE_IT),
+    check(failures, not is_qualifying_listing(SEATTLE_IT),
           "US listing qualified on the word 'remote' in its blurb")
-    check(failures, not _has_internship_signal('1 new match for "Summer 2027"',
+    check(failures, not has_internship_signal('1 new match for "Summer 2027"',
                                                digest(SEATTLE_IT), SENDER),
           "US IT support digest was surfaced")
 

@@ -13,7 +13,7 @@ Always run from `cli/` with `venv/bin/python` (see AGENTS.md).
   Use `--no-mark` against the real dir; `shasum .github_seen.json` before/after to prove it.
 - Live preview: `venv/bin/python github_watcher.py --no-mark --show-all -o <scratch>/x.json`
   — `--show-all` bypasses ETags so every source is re-fetched; the JSON export carries `source`, `terms`, `category` for analysis.
-- Marking / ETag / state probes: copy `scanner.py` + `github_watcher.py` into a scratch dir
+- Marking / ETag / state probes: copy `rules.py` + `digests.py` + `github_watcher.py` into a scratch dir
   and run them there with `cli/venv/bin/python` — `STATE_PATH` is next to the script, so state stays isolated.
   Cycle worth driving: fresh run → rerun (expect 0 new, all `unchanged`) → `--anywhere` (filters changed → refetch).
 - Per-source counts (to see cross-repo dedupe): in the scratch copy,

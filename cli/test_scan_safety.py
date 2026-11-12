@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 import requests
+import digests
+import gmail
 import scanner
 import compare
 
@@ -50,6 +52,69 @@ class ScanSafetyTests(unittest.TestCase):
                 self.assertEqual(out.successful_ids, {'b'})
         out = self.analyze(iter(['{"results":[]}', requests.Timeout(), requests.Timeout(), requests.Timeout()]))
         self.assertEqual(out.failed_ids, {'a', 'b'})
+
+    def passes(self, *outcomes, ids=('a',)):
+        """Run analyze_with_ollama with _analyze_batch returning each outcome in turn."""
+        def batch(emails, offset, **kwargs):
+            outcome = next(remaining)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return [{'email_index': offset + i} for i in outcome]
+        remaining = iter(outcomes)
+        with patch.object(scanner, '_analyze_batch', side_effect=batch) as mock:
+            out = scanner.analyze_with_ollama([email(x) for x in ids], prefilter=False)
+        return out, mock
+
+    def test_later_pass_runs_only_while_an_email_is_unflagged(self):
+        out, mock = self.passes([0])
+        self.assertEqual(mock.call_count, 1)
+        self.assertEqual([r['id'] for r in out], ['a'])
+        self.assertEqual((out.successful_ids, out.failed_ids), ({'a'}, set()))
+        out, mock = self.passes([], [0])
+        self.assertEqual([c.kwargs['temperature'] for c in mock.call_args_list],
+                         list(scanner.LLM_PASS_TEMPERATURES))
+        self.assertEqual([r['id'] for r in out], ['a'])
+        out, mock = self.passes([], [])
+        self.assertEqual(mock.call_count, 2)
+        self.assertEqual((list(out), out.successful_ids, out.failed_ids), ([], {'a'}, set()))
+
+    def test_failed_pass_never_counts_unflagged_email_as_evaluated(self):
+        for failure in (requests.Timeout(), ValueError('bad json')):
+            with self.subTest(failure=failure):
+                out, _ = self.passes([], failure)
+                self.assertEqual((list(out), out.successful_ids, out.failed_ids), ([], set(), {'a'}))
+                # A flag from the pass that did run stands.
+                out, _ = self.passes(failure, [0])
+                self.assertEqual([r['id'] for r in out], ['a'])
+                self.assertEqual((out.successful_ids, out.failed_ids), ({'a'}, set()))
+
+    def test_flagged_email_survives_failed_pass_on_its_batch(self):
+        with patch.object(scanner, 'BATCH_SIZE', 2):
+            out, mock = self.passes([0], requests.Timeout(), ids=('a', 'b'))
+            self.assertEqual(mock.call_count, 2)
+            self.assertEqual([r['id'] for r in out], ['a'])
+            self.assertEqual((out.successful_ids, out.failed_ids), ({'a'}, {'b'}))
+            out, mock = self.passes([0, 1, 0], ids=('a', 'b'))
+            self.assertEqual(mock.call_count, 1)
+            self.assertEqual([r['id'] for r in out], ['a', 'b'])
+
+    def test_rule_drop_reason_shared_by_all_rule_checks(self):
+        keep = email('keep')
+        no_signal = dict(email('none'), subject='Your receipt', body='Thanks for your order')
+        off_term = dict(email('term'), body='Software Engineering Intern Fall 2026 Acme · Montreal, QC')
+        self.assertIsNone(digests.rule_drop_reason(keep))
+        self.assertEqual(digests.rule_drop_reason(no_signal), 'no internship signal')
+        self.assertEqual(digests.rule_drop_reason(off_term), 'every listing is Winter/Fall')
+        emails = [keep, no_signal, off_term]
+        self.assertEqual([r['id'] for r in scanner.rule_based_analyze(emails)], ['keep'])
+        kept, dropped = compare.rule_based_filter(emails)
+        self.assertEqual(kept, [keep])
+        self.assertEqual({d['id']: d['_drop_reason'] for d in dropped},
+                         {'none': 'no internship signal', 'term': 'every listing is Winter/Fall'})
+        with patch.object(scanner, '_analyze_batch', return_value=[]) as mock:
+            out = scanner.analyze_with_ollama(emails)
+        self.assertEqual([c.args[0] for c in mock.call_args_list], [[keep], [keep]])
+        self.assertEqual(out.successful_ids, {'keep', 'none', 'term'})
 
     def test_rescan_replaces_success_preserves_failure_and_retries(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(scanner, 'CACHE_PATH', Path(tmp)/'cache.json'):
@@ -103,13 +168,13 @@ class ScanSafetyTests(unittest.TestCase):
                     {'name':'From','value':'jobs-noreply@linkedin.com'}]}}
             return response
         messages.get.side_effect = get_message
-        fetched = scanner.run_gmail_search(service, keyword='Acme', max_results=2)
+        fetched = gmail.run_gmail_search(service, keyword='Acme', max_results=2)
         self.assertEqual([e['id'] for e in fetched], ['a'])
         self.assertEqual(messages.list.call_args.kwargs['maxResults'], 2)
         messages.list.return_value.execute.return_value = {
             'messages':[{'id':id} for id in ('a','fetch-failed','capped')]}
         results = scanner.rule_based_analyze(fetched)
-        marked = scanner.clean_inbox(service, results, apply=True,
+        marked = scanner.clean_inbox(service, apply=True, keep_ids={r['id'] for r in results},
                                      email_cache={e['id']:e for e in fetched},
                                      evaluated_ids={e['id'] for e in fetched})
         self.assertEqual([e['id'] for e in marked], ['a'])
@@ -124,8 +189,8 @@ class ScanSafetyTests(unittest.TestCase):
         messages.batchModify.assert_not_called()
 
     def test_keyword_cutoff_and_grouping(self):
-        with patch.object(scanner,'search_emails',return_value=[]) as search:
-            scanner.run_gmail_search(None, keyword='Acme OR Beta', days=7)
+        with patch.object(gmail,'list_message_ids',return_value=[]) as search:
+            gmail.run_gmail_search(None, keyword='Acme OR Beta', days=7)
             query = search.call_args.args[1]
             self.assertTrue(query.startswith('is:unread (Acme OR Beta) (intern OR'))
             self.assertIn(' after:',query)
@@ -134,24 +199,24 @@ class ScanSafetyTests(unittest.TestCase):
         e = email('a')
         e['body'] = 'Software Engineer Acme · Toronto, ON Finance Intern Summer 2027 Bank · Montreal, QC'
         self.assertEqual(scanner.rule_based_analyze([e]), [])
-        self.assertEqual(len(scanner._split_aggregator_listings(e['from'],e['body'],e['subject'])), 2)
+        self.assertEqual(len(digests.split_aggregator_listings(e['from'],e['body'],e['subject'])), 2)
 
     def test_glassdoor_listing_key_takes_company_from_previous_chunk(self):
         e = glassdoor('a', 'Your recently viewed jobs Tower Research Capital 4.1',
                       f'{TOWER_TITLE} Montreal Jobs you might like Randstad 3.6')
-        keys = scanner.qualifying_listing_keys(e['from'], e['body'], e['subject'])
+        keys = digests.qualifying_listing_keys(e['from'], e['body'], e['subject'])
         self.assertEqual(keys, ['glassdoor.com|tower research capital|stagiaire en developpement '
                                 'de logiciels ete 2027 software developer intern summer 2027'])
         e2 = glassdoor('b', 'Software Developer QA I (Fall 2026 Co-op) Montreal $44K - $185K ( Employer Est. ) '
                             'Just posted Tower Research Capital 4.1', f'{TOWER_TITLE} Montreal 5d CAE 3.9')
-        self.assertEqual(scanner.qualifying_listing_keys(e2['from'], e2['body'], e2['subject']), keys)
+        self.assertEqual(digests.qualifying_listing_keys(e2['from'], e2['body'], e2['subject']), keys)
 
     def test_same_title_different_company_gives_different_keys(self):
         listing = 'Software Developer Intern (Summer 2027) Montreal 2d'
         cae = glassdoor('a', 'Data Analyst Toronto Easy Apply 6d CAE 3.9', listing)
         tower = glassdoor('b', 'Data Analyst Toronto Easy Apply 6d Tower Research Capital 4.1', listing)
-        k1 = scanner.qualifying_listing_keys(cae['from'], cae['body'], cae['subject'])
-        k2 = scanner.qualifying_listing_keys(tower['from'], tower['body'], tower['subject'])
+        k1 = digests.qualifying_listing_keys(cae['from'], cae['body'], cae['subject'])
+        k2 = digests.qualifying_listing_keys(tower['from'], tower['body'], tower['subject'])
         self.assertTrue(k1 and k2)
         self.assertNotEqual(k1, k2)
 
@@ -164,9 +229,9 @@ class ScanSafetyTests(unittest.TestCase):
                                'Software Developer Intern - Montreal - Summer 2027 - Backend 2d')
         for body in (first_chunk, no_lead, no_rating, term_after_location):
             with self.subTest(body=body):
-                self.assertIsNone(scanner.qualifying_listing_keys(sender, body))
-        self.assertIsNone(scanner.qualifying_listing_keys('friend@example.com', first_chunk))
-        self.assertEqual(scanner.qualifying_listing_keys(sender, 'Backend Developer Toronto 6d CAE 3.9 ★ Chef Montreal'), [])
+                self.assertIsNone(digests.qualifying_listing_keys(sender, body))
+        self.assertIsNone(digests.qualifying_listing_keys('friend@example.com', first_chunk))
+        self.assertEqual(digests.qualifying_listing_keys(sender, 'Backend Developer Toronto 6d CAE 3.9 ★ Chef Montreal'), [])
 
     def test_dedupe_keeps_newest_copy_of_each_listing(self):
         dates = {'old': 'Mon, 21 Sep 2026 10:00:00 +0000', 'mid': 'Tue, 22 Sep 2026 10:00:00 +0000 (UTC)',
@@ -175,9 +240,9 @@ class ScanSafetyTests(unittest.TestCase):
                  'empty': 'Sat, 19 Sep 2026 10:00:00 +0000'}
         keys = {'old': ['A'], 'mid': ['A'], 'new': ['A'], 'mixed': ['A', 'B'],
                 'baddate': ['A'], 'nokeys': None, 'empty': []}
-        dupes = scanner.dedupe_kept_ids(dates, keys, dates)
+        dupes = digests.dedupe_kept_ids(dates, keys, dates)
         self.assertEqual(dupes, {'old': 'new', 'mid': 'new'})
-        tie = scanner.dedupe_kept_ids(['x', 'y'], {'x': ['A'], 'y': ['A']},
+        tie = digests.dedupe_kept_ids(['x', 'y'], {'x': ['A'], 'y': ['A']},
                                       {'x': dates['new'], 'y': dates['new']})
         self.assertEqual(tie, {'x': 'y'})
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Match/no-match cases for _mentions_location, the Canada-wide location gate.
+"""Match/no-match cases for mentions_location, the Canada-wide location gate.
 
 Plain script, no pytest (requirements.txt has none). Run from cli/:
 
@@ -10,7 +10,7 @@ Imports the real function so it tests the shipped regexes rather than a copy.
 
 import sys
 
-from scanner import _mentions_location
+from rules import mentions_location
 
 # Anywhere in Canada, including remote roles open to Canada. Rows are shaped
 # like the location fields of LinkedIn cards and GitHub listings.
@@ -55,11 +55,11 @@ def main() -> int:
     failures = []
 
     for text in MUST_MATCH:
-        if not _mentions_location(text):
+        if not mentions_location(text):
             failures.append(f"  should MATCH but didn't: {text!r}")
 
     for text in MUST_NOT_MATCH:
-        if _mentions_location(text):
+        if mentions_location(text):
             failures.append(f"  should NOT match but did: {text!r}")
 
     total = len(MUST_MATCH) + len(MUST_NOT_MATCH)

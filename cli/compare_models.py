@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 
+import gmail
 import scanner
 
 BASELINE = 'qwen3.5:9b'
@@ -131,8 +132,8 @@ def main(argv=None):
             save()
             if run['failed_email_ids']:
                 raise RuntimeError(f'Synthetic scanner evaluation failed for {model}; Gmail not accessed')
-        service = scanner.get_gmail_service(write_access=False)
-        emails = scanner.fetch_aggregator_emails(service, days=args.days, unread_only=True,
+        service = gmail.get_gmail_service(write_access=False)
+        emails = gmail.fetch_aggregator_emails(service, days=args.days, unread_only=True,
                                                 max_results=args.max_emails)
         report['sample'] = emails
         report['status'] = 'analyzing'

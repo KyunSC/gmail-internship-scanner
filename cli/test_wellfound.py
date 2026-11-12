@@ -7,7 +7,7 @@ import the real symbols, print failures, exit non-zero.
 
 fixtures/wellfound_digest.txt is a real digest body, saved exactly as
 _extract_body produced it BEFORE the Wellfound footer marker was added to
-_FOOTER_MARKERS — so the test runs _strip_footer over it the way extraction now
+_FOOTER_MARKERS — so the test runs strip_footer over it the way extraction now
 would, and a regression in either the footer marker or the splitter shows up
 here.
 """
@@ -15,14 +15,13 @@ here.
 import sys
 from pathlib import Path
 
-from scanner import (
-    _all_intern_listings_excluded,
-    _has_internship_signal,
-    _is_qualifying_listing,
-    _is_aggregator,
-    _split_aggregator_listings,
-    _strip_footer,
+from digests import (
+    all_intern_listings_excluded,
+    has_internship_signal,
+    split_aggregator_listings,
 )
+from gmail import strip_footer
+from rules import is_aggregator, is_qualifying_listing
 
 WELLFOUND_SENDER = "Wellfound <team@hi.wellfound.com>"
 FIXTURE = Path(__file__).parent / "fixtures" / "wellfound_digest.txt"
@@ -109,15 +108,15 @@ def main() -> int:
         print("Regenerate with: venv/bin/python dump_sender.py wellfound --days 180 --all")
         return 1
 
-    body = _strip_footer(FIXTURE.read_text(encoding="utf-8"))
+    body = strip_footer(FIXTURE.read_text(encoding="utf-8"))
 
-    check(failures, _is_aggregator(WELLFOUND_SENDER),
+    check(failures, is_aggregator(WELLFOUND_SENDER),
           "Wellfound is not in AGGREGATOR_SENDERS — digests would skip the "
           "per-listing location check")
 
     # 1. The splitter actually splits. A silent fall-through to [body] is the
     #    failure this assertion exists to catch, so the count is exact.
-    chunks = _split_aggregator_listings(WELLFOUND_SENDER, body)
+    chunks = split_aggregator_listings(WELLFOUND_SENDER, body)
     listings = [c for c in chunks if "Employees" in c]
     check(failures, len(listings) == FIXTURE_LISTING_COUNT,
           f"fixture split into {len(listings)} listing chunk(s), "
@@ -132,11 +131,11 @@ def main() -> int:
     # 3. Hand-labelled expectations for the fixture: an SDET role and a Quality
     #    Assurance role, both excluded, both undated.
     for c in listings:
-        check(failures, not _is_qualifying_listing(c),
+        check(failures, not is_qualifying_listing(c),
               f"QA/undated listing wrongly qualified: {c[:80]!r}")
 
     check(failures,
-          not _has_internship_signal(
+          not has_internship_signal(
               "New jobs: Software Developer in Test Intern at INTELCOM COURIER "
               "CANADA and 1 more jobs", body, WELLFOUND_SENDER),
           "all-QA fixture digest was surfaced as an internship")
@@ -144,15 +143,15 @@ def main() -> int:
     # 4. Synthetic digests: the wanted listing survives, the all-full-time one
     #    does not.
     check(failures,
-          _has_internship_signal("New jobs: Staff Backend Engineer at Acme Corp "
+          has_internship_signal("New jobs: Staff Backend Engineer at Acme Corp "
                                  "and 2 more jobs", GOOD_BODY, WELLFOUND_SENDER),
           "buried Montreal Summer 2027 intern listing was not surfaced")
     check(failures,
-          not _all_intern_listings_excluded(WELLFOUND_SENDER, GOOD_BODY),
+          not all_intern_listings_excluded(WELLFOUND_SENDER, GOOD_BODY),
           "digest containing a Summer 2027 listing was dropped by the season gate")
 
     check(failures,
-          not _has_internship_signal("New jobs: Principal Software Architect at "
+          not has_internship_signal("New jobs: Principal Software Architect at "
                                      "Acme Corp and 2 more jobs", BAD_BODY,
                                      WELLFOUND_SENDER),
           "all-full-time digest was surfaced (cross-listing keyword union)")
@@ -162,27 +161,27 @@ def main() -> int:
     label_subject = ("New jobs: Salesforce Field Service Administrator at "
                      "Crane NXT and 1 more jobs")
     check(failures,
-          _all_intern_listings_excluded(WELLFOUND_SENDER, LABEL_NOISE_BODY),
+          all_intern_listings_excluded(WELLFOUND_SENDER, LABEL_NOISE_BODY),
           "undated full-time digest survived the season gate")
     check(failures,
-          not (_has_internship_signal(label_subject, LABEL_NOISE_BODY, WELLFOUND_SENDER)
-               and not _all_intern_listings_excluded(WELLFOUND_SENDER, LABEL_NOISE_BODY)),
+          not (has_internship_signal(label_subject, LABEL_NOISE_BODY, WELLFOUND_SENDER)
+               and not all_intern_listings_excluded(WELLFOUND_SENDER, LABEL_NOISE_BODY)),
           "12-years-of-experience digest would reach the LLM as an internship")
 
     # 5. Only the qualifying listing is season-checked. Without the splitter the
     #    undated rows would rescue an off-target digest, and vice versa.
-    good_chunks = _split_aggregator_listings(WELLFOUND_SENDER, GOOD_BODY)
-    qualifying = [c for c in good_chunks if _is_qualifying_listing(c)]
+    good_chunks = split_aggregator_listings(WELLFOUND_SENDER, GOOD_BODY)
+    qualifying = [c for c in good_chunks if is_qualifying_listing(c)]
     check(failures, len(qualifying) == 1 and "Nimbus Labs" in qualifying[0],
           f"expected exactly the Nimbus Labs listing to qualify, got {qualifying}")
 
     # 6. Non-digest Wellfound mail degrades to one chunk instead of shattering.
     check(failures,
-          _split_aggregator_listings(WELLFOUND_SENDER, TRANSACTIONAL_BODY)
+          split_aggregator_listings(WELLFOUND_SENDER, TRANSACTIONAL_BODY)
           == [TRANSACTIONAL_BODY],
           "transactional Wellfound mail was split as a digest")
     check(failures,
-          not _has_internship_signal("Action Required: Verify Your Account Email",
+          not has_internship_signal("Action Required: Verify Your Account Email",
                                      TRANSACTIONAL_BODY, WELLFOUND_SENDER),
           "verification email was surfaced as an internship")
 

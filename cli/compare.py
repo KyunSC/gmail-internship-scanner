@@ -9,18 +9,20 @@ contend for VRAM. Run them sequentially.
 """
 
 import argparse
+import sys
 
+from digests import rule_drop_reason
+from gmail import fetch_aggregator_emails, get_gmail_service
+from rules import BOLD, DIM, RESET
 from scanner import (
-    BOLD, DIM, RESET,
-    _all_intern_listings_excluded,
-    _has_internship_signal,
+    add_clear_cache_argument,
     analyze_with_ollama,
+    cached_emails_by_id,
     clean_inbox,
-    clear_scan_cache,
-    fetch_aggregator_emails,
-    get_gmail_service,
     load_scan_cache,
+    run_clear_cache,
     save_scan_cache,
+    seen_email_ids,
 )
 
 
@@ -29,13 +31,9 @@ def rule_based_filter(emails: list[dict]) -> tuple[list[dict], list[dict]]:
     Returns (kept, dropped)."""
     kept, dropped = [], []
     for e in emails:
-        subject = e.get("subject", "")
-        body = e.get("body", "")
-        sender = e.get("from", "")
-        if not _has_internship_signal(subject, body, sender):
-            dropped.append({**e, "_drop_reason": "no internship signal"})
-        elif _all_intern_listings_excluded(sender, body, subject):
-            dropped.append({**e, "_drop_reason": "every listing is Winter/Fall"})
+        reason = rule_drop_reason(e)
+        if reason:
+            dropped.append({**e, "_drop_reason": reason})
         else:
             kept.append(e)
     return kept, dropped
@@ -63,21 +61,11 @@ def main():
         help="Mark aggregator emails as read when BOTH pipelines agree they're "
              "not internships. Dry-run unless this flag is given.",
     )
-    parser.add_argument(
-        "--clear-cache",
-        action="store_true",
-        help="Delete the scan cache (.last_scan.json) and exported results "
-             "(.last_results.json), then exit. The next run re-analyzes every "
-             "email from scratch.",
-    )
+    add_clear_cache_argument(parser)
     args = parser.parse_args()
 
     if args.clear_cache:
-        removed = clear_scan_cache()
-        if removed:
-            print(f"Cleared cache: {', '.join(removed)}")
-        else:
-            print("Cache already empty — nothing to clear.")
+        run_clear_cache()
         return
 
     print(f"\n{BOLD}Scanner Comparison: LLM vs rule-based{RESET}\n")
@@ -86,26 +74,32 @@ def main():
     # Fetch exactly the aggregator senders cleanup may touch — never personal
     # mail. A keyword search would miss digests without an intern term (e.g.
     # "X is hiring"), and cleanup only marks emails that were evaluated, so
-    # those would stay unread forever.
+    # those would stay unread forever. Already-analyzed emails are listed but
+    # not downloaded.
+    cached = load_scan_cache() or {}
+    seen_ids = seen_email_ids(cached)
     print(f"Fetching aggregator emails (last {args.days} days, {'all' if args.all else 'unread only'})…")
     emails = fetch_aggregator_emails(
-        service, days=args.days, unread_only=not args.all, max_results=args.max_emails
+        service, days=args.days, unread_only=not args.all, max_results=args.max_emails,
+        skip_ids=seen_ids,
     )
-    print(f"  Fetched {len(emails)} emails total\n")
+    skipped = len(getattr(emails, "skipped_ids", ()))
+    print(f"  Found {len(emails) + skipped} emails total\n")
 
-    if not emails:
+    if getattr(emails, "list_error", None):
+        print("[!] The Gmail search failed, so nothing was checked. Try again.")
+        sys.exit(1)
+
+    if not emails and not skipped:
+        if getattr(emails, "failed_ids", None):
+            print("[!] Every matching email failed to download. Try again.")
+            sys.exit(1)
         print("No emails found.")
         return
 
     # ── Cache: skip already-analyzed emails ─────────────────────────────────
-    cached = load_scan_cache() or {}
-    seen_ids = {e.get("id") for e in cached.get("emails", []) if e.get("id")} - set(cached.get("failed_ids", []))
-    if seen_ids:
-        fresh = [e for e in emails if e.get("id") not in seen_ids]
-        skipped = len(emails) - len(fresh)
-        if skipped:
-            print(f"  Skipping {skipped} email(s) already in cache; {len(fresh)} new to analyze\n")
-        emails = fresh
+    if skipped:
+        print(f"  Skipping {skipped} email(s) already in cache; {len(emails)} new to analyze\n")
 
     if not emails:
         # Nothing new to analyze, but cached decisions are still successful
@@ -114,7 +108,7 @@ def main():
         print("  No new emails since the last scan.\n")
         clean_inbox(
             service, days=args.days, apply=args.apply,
-            email_cache={e["id"]: e for e in cached.get("emails", []) if e.get("id")},
+            email_cache=cached_emails_by_id(cached),
             keep_ids=set(cached.get("kept_ids", [])),
             evaluated_ids=seen_ids, failed_ids=set(cached.get("failed_ids", [])),
             listing_keys=cached.get("listing_keys", {}),
@@ -185,10 +179,9 @@ def main():
     # cached were successfully evaluated on an earlier run; their keep decision
     # lives in the cache's kept_ids, so they're cleanable too.
     keep_ids = rule_ids | llm_ids | set(cache.get("kept_ids", []))
-    email_cache = {e["id"]: e for e in cache.get("emails", []) if e.get("id")}
     clean_inbox(
         service, days=args.days, apply=args.apply,
-        email_cache=email_cache, keep_ids=keep_ids,
+        email_cache=cached_emails_by_id(cache), keep_ids=keep_ids,
         evaluated_ids=llm_results.successful_ids | seen_ids,
         failed_ids=set(cache.get("failed_ids", [])),
         listing_keys=cache.get("listing_keys", {}),

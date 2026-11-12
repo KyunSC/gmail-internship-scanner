@@ -31,6 +31,7 @@ Gmail (Google servers) --API--> Your machine --Ollama--> Results (local only)
 gmail-internship-scanner/
 ├── cli/                   # Local command-line scanner (Python) — this README
 │   ├── scanner.py         # Main scanner — Gmail fetch + Ollama LLM analysis + inbox cleanup
+│   ├── rules.py, digests.py, gmail.py  # Shared modules: text rules, per-sender digest handling, Gmail access
 │   ├── plan_postings.py   # Read-only: per-posting check/skip plan + links for the /internships Chrome pass
 │   ├── github_watcher.py  # New postings (Winter/Fall excluded) from GitHub listing repos (SimplifyJobs, vanshb03, michelleokolie, negarprh)
 │   ├── compare.py         # Dev tool: runs both LLM and rule-based filter on aggregator emails, diffs results
@@ -134,7 +135,7 @@ Scans unread emails from the last 30 days, classifies them with Ollama, and prin
 | `--from-cache` | Skip the LLM scan and run `--clean-inbox` against the previous run's cached results (`~1 sec` instead of ~5 min). Requires `--clean-inbox` | off |
 | `--fast` | Skip the LLM and use the full-body rule-based keyword filter only (~50× faster, no per-email summary) | off |
 | `--rescan` | Re-analyze emails already in the cache instead of skipping them | skip seen emails |
-| `--clear-cache` | Delete `.last_scan.json` and `.last_results.json`, then exit | — |
+| `--clear-cache` | Delete `.last_scan.json`, `.last_results.json` and `.message_cache.json` (downloaded job-alert digests, kept so they aren't re-downloaded each run), then exit | — |
 
 ### Examples
 

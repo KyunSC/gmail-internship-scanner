@@ -16,12 +16,9 @@ Read-only: no batchModify, no Ollama, no writes.
 import argparse
 import sys
 
-from scanner import (
-    BODY_MAX_CHARS,
-    INTERNSHIP_KEYWORDS,
-    get_gmail_service,
-    search_emails,
-)
+from gmail import get_gmail_service, search_emails
+from rules import INTERNSHIP_WORD_RE, STAGE_FRENCH_RE
+from scanner import BODY_MAX_CHARS
 
 
 def main() -> int:
@@ -31,7 +28,7 @@ def main() -> int:
     ap.add_argument("--all", action="store_true", help="include read emails")
     ap.add_argument("--max", type=int, default=50, help="max emails to fetch")
     ap.add_argument("--chars", type=int, default=BODY_MAX_CHARS,
-                    help="how much of each body to print (default: the full extracted body)")
+                    help="how much of each body to print (default: as much as the LLM is sent)")
     args = ap.parse_args()
 
     query = f"from:{args.sender} newer_than:{args.days}d"
@@ -45,13 +42,15 @@ def main() -> int:
 
     for e in emails:
         body = e.get("body", "")
-        hits = [kw for kw in INTERNSHIP_KEYWORDS if kw in body.lower()]
+        hits = list(dict.fromkeys(m.lower() for m in INTERNSHIP_WORD_RE.findall(body)))
+        if STAGE_FRENCH_RE.search(body):
+            hits.append("stage")
         print("=" * 70)
         print(f"FROM    : {e['from']}")
         print(f"SUBJECT : {e['subject']}")
         print(f"DATE    : {e['date']}")
         print(f"LEN     : {len(body)}"
-              f"{'  [AT BODY_MAX_CHARS CAP]' if body.endswith('…[truncated]') else ''}")
+              f"{'  [OVER BODY_MAX_CHARS: LLM PROMPT IS CUT]' if len(body) > BODY_MAX_CHARS else ''}")
         print(f"KW HITS : {hits}")
         print("=" * 70)
         print(body[:args.chars])

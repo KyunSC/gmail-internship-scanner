@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 import compare_models as trial
+import gmail
 import scanner
 
 
@@ -26,6 +27,24 @@ class TrialTests(unittest.TestCase):
                 else:
                     with self.assertRaises(SystemExit):
                         scanner.check_ollama()
+
+    def test_check_ollama_exits_cleanly_on_request_errors(self):
+        http_error = MagicMock()
+        http_error.raise_for_status.side_effect = scanner.requests.HTTPError('500 Server Error')
+        cases = [
+            (dict(side_effect=scanner.requests.Timeout('timed out')), 'timed out'),
+            (dict(return_value=http_error), '500 Server Error'),
+            (dict(side_effect=scanner.requests.ConnectionError('refused')), 'ollama serve'),
+        ]
+        for kwargs, expected in cases:
+            out = io.StringIO()
+            with self.subTest(expected=expected), patch.object(scanner.requests, 'get', **kwargs), contextlib.redirect_stdout(out):
+                with self.assertRaises(SystemExit) as exit:
+                    scanner.check_ollama()
+                self.assertEqual(exit.exception.code, 1)
+                self.assertIn('[ERROR]', out.getvalue())
+                self.assertIn(scanner.OLLAMA_URL, out.getvalue())
+                self.assertIn(expected, out.getvalue())
 
     def test_identical_inputs_failures_and_unload_order(self):
         emails = [dict(trial.SYNTHETIC, id=x) for x in ('a', 'b', 'c')]
@@ -53,8 +72,8 @@ class TrialTests(unittest.TestCase):
             stack.enter_context(patch.object(scanner, 'check_ollama'))
             stack.enter_context(patch.object(trial, 'unload'))
             stack.enter_context(patch.object(trial, 'memory_snapshot', return_value={}))
-            auth = stack.enter_context(patch.object(scanner, 'get_gmail_service'))
-            fetch = stack.enter_context(patch.object(scanner, 'fetch_aggregator_emails', return_value=[trial.SYNTHETIC]))
+            auth = stack.enter_context(patch.object(gmail, 'get_gmail_service'))
+            fetch = stack.enter_context(patch.object(gmail, 'fetch_aggregator_emails', return_value=[trial.SYNTHETIC]))
             stack.enter_context(patch.object(scanner, 'analyze_with_ollama', return_value=scanner.AnalysisResults([], {'synthetic'})))
             for name in ('save_scan_cache', 'load_scan_cache', 'clear_scan_cache', 'clean_inbox'):
                 stack.enter_context(patch.object(scanner, name, side_effect=AssertionError(name)))
@@ -72,7 +91,7 @@ class TrialTests(unittest.TestCase):
             self.assertEqual(json.loads((root / 'trial.json').read_text())['status'], 'completed')
 
     def test_failed_synthetic_never_accesses_gmail(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(trial, 'TRIAL_DIR', Path(tmp)), patch.object(scanner, 'check_ollama'), patch.object(trial, 'unload'), patch.object(trial, 'evaluate', return_value={'failed_email_ids': ['synthetic']}), patch.object(scanner, 'get_gmail_service') as auth, contextlib.redirect_stdout(io.StringIO()):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(trial, 'TRIAL_DIR', Path(tmp)), patch.object(scanner, 'check_ollama'), patch.object(trial, 'unload'), patch.object(trial, 'evaluate', return_value={'failed_email_ids': ['synthetic']}), patch.object(gmail, 'get_gmail_service') as auth, contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(trial.main([]), 1)
             auth.assert_not_called()
 

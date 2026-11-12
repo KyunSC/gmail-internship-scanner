@@ -15,8 +15,9 @@ Guidance for coding agents working in this repo. Humans: see [README.md](README.
 ## Running the CLI (`scanner.py`, `compare.py`, `plan_postings.py`, `dump_sender.py`, `github_watcher.py`)
 
 These scripts live in `cli/`, not the project root, and they import each other as
-sibling modules (`compare.py` does `from scanner import ...`). Two things must be
-true or they fail:
+sibling modules (`compare.py` does `from scanner import ...`). The shared code is
+in `rules.py` (text rules, no I/O), `digests.py` (per-sender digest handling) and
+`gmail.py` (Gmail access). Two things must be true or they fail:
 
 1. **Working directory must be `cli/`.** Running from the project root gives
    `No such file or directory: compare.py` — there is no `compare.py` at the root.
@@ -104,7 +105,7 @@ agents should not run it on their own initiative (it changes Gmail and
 
 `scanner.py`/`compare.py`/`plan_postings.py` (per digest listing) and `github_watcher.py`
 drop a posting on term only if it explicitly says Winter or Fall
-(`_EXCLUDED_SEASON_REGEX` in `scanner.py`) and not Summer 2027. Termless,
+(`EXCLUDED_SEASON_REGEX` in `rules.py`) and not Summer 2027. Termless,
 Spring and other-year postings pass; the Chrome pass below checks the real
 term on the posting page.
 
@@ -120,7 +121,7 @@ marks read just the emails whose postings were all skipped or ❌; GitHub
 verdicts change nothing.
 
 Each job is checked once, matched on title, company and city
-(`posting_identity` in `scanner.py`). Email senders merge with the most
+(`posting_identity` in `digests.py`). Email senders merge with the most
 checkable link winning, but two ids from one board stay separate. A GitHub
 listing matching exactly one Gmail posting merges into it, and its URL is used
 only if the Gmail link can't be opened. In `github_watcher.py`, a new URL with

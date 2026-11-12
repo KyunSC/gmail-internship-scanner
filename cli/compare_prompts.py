@@ -11,12 +11,11 @@ Do not run alongside `python scanner.py` — both share Ollama VRAM.
 import argparse
 import time
 
+from gmail import get_gmail_service, run_gmail_search
+from rules import BOLD, DIM, RESET
 from scanner import (
-    BOLD, DIM, RESET,
     PROMPT_DEFAULT, PROMPT_TIGHT,
     analyze_with_ollama,
-    get_gmail_service,
-    run_gmail_search,
 )
 
 

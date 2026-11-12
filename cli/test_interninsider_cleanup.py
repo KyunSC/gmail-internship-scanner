@@ -5,7 +5,8 @@ import io
 import unittest
 from unittest.mock import MagicMock
 
-from scanner import CLEAN_INBOX_SENDERS, clean_inbox
+from rules import CLEAN_INBOX_SENDERS
+from scanner import clean_inbox
 
 
 class InternInsiderCleanupTests(unittest.TestCase):
@@ -18,24 +19,21 @@ class InternInsiderCleanupTests(unittest.TestCase):
                   "date": key}
             for key in ("retained", "rejected")
         }
-        for use_ids in (False, True):
-            with self.subTest(use_ids=use_ids):
-                service = MagicMock()
-                messages = service.users.return_value.messages.return_value
-                messages.list.return_value.execute.return_value = {
-                    "messages": [{"id": key} for key in cache]
-                }
-                with contextlib.redirect_stdout(io.StringIO()):
-                    marked = clean_inbox(
-                        service, results=[cache["retained"]], apply=True,
-                        email_cache=cache, evaluated_ids=set(cache),
-                        keep_ids={"retained"} if use_ids else None,
-                    )
-                self.assertIn("from:alerts@interninsider.me", messages.list.call_args.kwargs["q"])
-                self.assertEqual([m["id"] for m in marked], ["rejected"])
-                messages.batchModify.assert_called_once_with(
-                    userId="me", body={"ids": ["rejected"], "removeLabelIds": ["UNREAD"]}
-                )
+        service = MagicMock()
+        messages = service.users.return_value.messages.return_value
+        messages.list.return_value.execute.return_value = {
+            "messages": [{"id": key} for key in cache]
+        }
+        with contextlib.redirect_stdout(io.StringIO()):
+            marked = clean_inbox(
+                service, apply=True, email_cache=cache,
+                evaluated_ids=set(cache), keep_ids={"retained"},
+            )
+        self.assertIn("from:alerts@interninsider.me", messages.list.call_args.kwargs["q"])
+        self.assertEqual([m["id"] for m in marked], ["rejected"])
+        messages.batchModify.assert_called_once_with(
+            userId="me", body={"ids": ["rejected"], "removeLabelIds": ["UNREAD"]}
+        )
 
 
 if __name__ == "__main__":

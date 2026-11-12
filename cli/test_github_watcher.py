@@ -5,6 +5,8 @@ No network — requests.get is faked and SOURCES is replaced with test sources.
     venv/bin/python -m unittest test_github_watcher -v
 """
 
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -348,6 +350,19 @@ class IdentityTests(WatchTestCase):
             f"url:{row['url']}": NOW - 90 * 86400,
         }})
         self.assertEqual(self.run_rows([row]), [])
+
+
+class ImportTests(unittest.TestCase):
+    def test_import_loads_no_google_packages(self):
+        """The watcher needs only network and rules. Run in a fresh interpreter:
+        here, other tests have already imported gmail."""
+        code = ("import sys, github_watcher; "
+                "print(sorted(m for m in sys.modules if m.split('.')[0] in "
+                "('googleapiclient', 'google', 'google_auth_oauthlib', 'gmail', 'scanner')))")
+        done = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parent,
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip(), "[]")
 
 
 if __name__ == "__main__":

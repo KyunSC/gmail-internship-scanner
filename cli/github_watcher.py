@@ -26,18 +26,17 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import requests
 
-from scanner import (
+from digests import listing_identities, posting_name
+from rules import (
     BOLD, DIM, RESET,
+    EXCLUDED_SEASON_REGEX,
+    OTHER_TERM_REGEX,
     SEEN_CACHE_MAX,
     TARGET_TERM_REGEX,
-    _EXCLUDED_SEASON_REGEX,
-    _OTHER_TERM_REGEX,
-    _body_mentions_software,
-    _mentions_excluded_role,
-    _mentions_location,
+    body_mentions_software,
     export_json,
-    listing_identities,
-    posting_name,
+    mentions_excluded_role,
+    mentions_location,
 )
 
 STATE_PATH = Path(__file__).parent / ".github_seen.json"
@@ -218,7 +217,7 @@ def normalize_listing(raw: dict, src: dict) -> dict:
 # ── Filter ──────────────────────────────────────────────────────────────────
 
 def _states_term(text: str) -> bool:
-    return bool(TARGET_TERM_REGEX.search(text) or _OTHER_TERM_REGEX.search(text))
+    return bool(TARGET_TERM_REGEX.search(text) or OTHER_TERM_REGEX.search(text))
 
 
 def term_stated(listing: dict) -> bool:
@@ -232,9 +231,9 @@ def _is_software(listing: dict) -> bool:
     if category in SOFTWARE_CATEGORIES:
         return True
     if category in DATA_CATEGORIES:
-        return _body_mentions_software(title) or bool(_AI_TITLE_RE.search(title))
+        return body_mentions_software(title) or bool(_AI_TITLE_RE.search(title))
     if not category:
-        return _body_mentions_software(title)
+        return body_mentions_software(title)
     return bool(_SOFTWARE_TITLE_RE.search(title))
 
 
@@ -246,12 +245,12 @@ def is_wanted(listing: dict, days: int, anywhere: bool = False,
     now = time.time() if now is None else now
     terms = " / ".join(listing["terms"])
     on_target = (bool(TARGET_TERM_REGEX.search(terms))
-                 or not _EXCLUDED_SEASON_REGEX.search(terms))
+                 or not EXCLUDED_SEASON_REGEX.search(terms))
     return (listing["active"] and listing["is_visible"]
             and on_target
             and _is_software(listing)
-            and not _mentions_excluded_role(listing["title"])
-            and (anywhere or _mentions_location("; ".join(listing["locations"])))
+            and not mentions_excluded_role(listing["title"])
+            and (anywhere or mentions_location("; ".join(listing["locations"])))
             and now - listing["date_posted"] <= days * 86400)
 
 

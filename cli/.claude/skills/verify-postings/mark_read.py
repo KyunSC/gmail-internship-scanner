@@ -21,7 +21,8 @@ CLI_DIR = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(CLI_DIR))
 
 from plan_postings import PLAN_PATH  # noqa: E402
-from scanner import CLEAN_INBOX_SENDERS, get_gmail_service  # noqa: E402
+from gmail import get_gmail_service, mark_messages_read  # noqa: E402
+from rules import CLEAN_INBOX_SENDERS  # noqa: E402
 
 # A plan describes the inbox at one moment; older than this, re-plan.
 PLAN_MAX_AGE_HOURS = 12
@@ -76,10 +77,7 @@ def main() -> None:
 
     service = get_gmail_service(write_access=True)
     ids = [e["id"] for e in to_mark]
-    for i in range(0, len(ids), 1000):
-        service.users().messages().batchModify(
-            userId="me", body={"ids": ids[i:i + 1000], "removeLabelIds": ["UNREAD"]},
-        ).execute(num_retries=3)
+    mark_messages_read(service, ids)
     print(f"\n  Marked {len(ids)} email(s) read.")
 
 

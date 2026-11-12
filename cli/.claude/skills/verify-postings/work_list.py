@@ -30,9 +30,10 @@ from urllib.parse import urlsplit
 CLI_DIR = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(CLI_DIR))
 
-from scanner import SIGN_IN_WALL_HOSTS, listing_identities  # noqa: E402
+from plan_postings import PLAN_PATH  # noqa: E402
+from digests import listing_identities  # noqa: E402
+from rules import SIGN_IN_WALL_HOSTS, host_on  # noqa: E402
 
-PLAN_PATH = CLI_DIR / ".postings_plan.json"
 GITHUB_PATH = CLI_DIR / ".github_new.json"
 OUT_PATH = CLI_DIR / ".work_batches.jsonl"
 
@@ -51,18 +52,14 @@ def host_of(url: str) -> str:
         return ""
 
 
-def on(host: str, domains) -> bool:
-    return any(host == d or host.endswith("." + d) for d in domains)
-
-
 def unopenable(link: str, strict: bool) -> str | None:
     """Why a checker can't open this link, or None if it can."""
     host = host_of(link)
     if not link:
         return "no link"
-    if on(host, SIGN_IN_WALL_HOSTS):
+    if host_on(host, SIGN_IN_WALL_HOSTS):
         return "Intern Insider sign-in wall"
-    if not host or (strict and not on(host, ALLOW)):
+    if not host or (strict and not host_on(host, ALLOW)):
         return f"off-list domain {host or '?'}"
     return None
 

@@ -17,16 +17,18 @@ six. No listing in it is a Summer 2027 software internship.
 import sys
 from pathlib import Path
 
-from scanner import (
-    _all_intern_listings_excluded,
-    _body_mentions_software,
-    _has_internship_signal,
-    _is_aggregator,
-    _is_linkedin_noise_sender,
-    _is_off_target_term,
-    _is_qualifying_listing,
-    _split_aggregator_listings,
-    _strip_footer,
+from digests import (
+    all_intern_listings_excluded,
+    has_internship_signal,
+    split_aggregator_listings,
+)
+from gmail import strip_footer
+from rules import (
+    body_mentions_software,
+    is_aggregator,
+    is_linkedin_noise_sender,
+    is_off_target_term,
+    is_qualifying_listing,
 )
 
 LINKEDIN_SENDER = "LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>"
@@ -113,7 +115,7 @@ INVITATION_BODY = (
 # term. Silence, a bare year and month-only dates pass; verify-postings checks
 # the term on the posting page.
 TERM_CASES = [
-    # (chunk text, expected _is_off_target_term)
+    # (chunk text, expected is_off_target_term)
     ("Intern, AI Solutions (May - August 2027) PSP · Montreal, QC", False),
     ("Software Engineer Intern (Summer 2027) Acme · Montreal, QC", False),
     ("Stagiaire en développement logiciel - Été 2027 Flare · Montreal", False),
@@ -153,7 +155,7 @@ KPMG_FRONTEND_BODY = (
 # Bare "engineering" titles that used to sit in SOFTWARE_KEYWORDS, and the
 # software-qualified ones that must keep matching.
 SOFTWARE_KEYWORD_CASES = [
-    # (text, expected _body_mentions_software)
+    # (text, expected body_mentions_software)
     ("Engineering Intern AB Mauri North America", False),
     ("engineering intern Howmet Aerospace", False),
     ("Co-op Engineering Student Aecon Group Inc.", False),
@@ -178,7 +180,7 @@ def check(failures: list[str], cond: bool, msg: str) -> None:
 
 
 def split(body: str, subject: str = "") -> list[str]:
-    return _split_aggregator_listings(LINKEDIN_SENDER, body, subject)
+    return split_aggregator_listings(LINKEDIN_SENDER, body, subject)
 
 
 def main() -> int:
@@ -189,9 +191,9 @@ def main() -> int:
         print("Regenerate with: venv/bin/python dump_sender.py linkedin --days 120 --all")
         return 1
 
-    body = _strip_footer(FIXTURE.read_text(encoding="utf-8"))
+    body = strip_footer(FIXTURE.read_text(encoding="utf-8"))
 
-    check(failures, _is_aggregator(LINKEDIN_SENDER),
+    check(failures, is_aggregator(LINKEDIN_SENDER),
           "LinkedIn is not in AGGREGATOR_SENDERS — digests would skip the "
           "per-listing location check")
 
@@ -222,16 +224,16 @@ def main() -> int:
     # 4. The actual bug: no single listing is both wanted and on-target. The
     #    email was surfaced on four conditions met by four different listings.
     for c in chunks:
-        check(failures, not (_is_qualifying_listing(c) and not _is_off_target_term(c)),
+        check(failures, not (is_qualifying_listing(c) and not is_off_target_term(c)),
               f"listing wrongly both qualifying and on-target: {c!r}")
 
     check(failures,
-          _all_intern_listings_excluded(LINKEDIN_SENDER, body, FIXTURE_SUBJECT) is True,
+          all_intern_listings_excluded(LINKEDIN_SENDER, body, FIXTURE_SUBJECT) is True,
           "KPMG digest survived the season gate (cross-listing leak)")
 
     check(failures,
-          not (_has_internship_signal(FIXTURE_SUBJECT, body, LINKEDIN_SENDER)
-               and not _all_intern_listings_excluded(LINKEDIN_SENDER, body, FIXTURE_SUBJECT)),
+          not (has_internship_signal(FIXTURE_SUBJECT, body, LINKEDIN_SENDER)
+               and not all_intern_listings_excluded(LINKEDIN_SENDER, body, FIXTURE_SUBJECT)),
           "KPMG digest would still reach the LLM as an internship")
 
     # 5. Single-marker card endings still split.
@@ -256,7 +258,7 @@ def main() -> int:
     # strict term rule it is off-target on its own merits — not because it
     # inherited "Fall 2026" from a neighbour it was fused with.
     autodesk = [c for c in nobadge if "Autodesk" in c]
-    check(failures, len(autodesk) == 1 and _is_qualifying_listing(autodesk[0]),
+    check(failures, len(autodesk) == 1 and is_qualifying_listing(autodesk[0]),
           f"Autodesk listing did not survive as its own qualifying chunk: {autodesk}")
     check(failures, autodesk and "2026" not in autodesk[0],
           f"Autodesk chunk absorbed a neighbouring card's term: {autodesk}")
@@ -266,7 +268,7 @@ def main() -> int:
     for phrase in ("Solution Associate", "Business Analyst", "Ask them about the job"):
         check(failures, all(phrase not in c for c in saved),
               f"referral chrome {phrase!r} survived into a chunk")
-    qualifying = [c for c in saved if _is_qualifying_listing(c)]
+    qualifying = [c for c in saved if is_qualifying_listing(c)]
     check(failures, len(qualifying) == 1 and "DRW" in qualifying[0],
           f"expected exactly the DRW listing to qualify, got {qualifying}")
 
@@ -283,14 +285,14 @@ def main() -> int:
     check(failures, split(TRANSACTIONAL_BODY) == [TRANSACTIONAL_BODY],
           "transactional LinkedIn mail was split as a digest")
     check(failures,
-          not _has_internship_signal("Sunny, your Position is added!",
+          not has_internship_signal("Sunny, your Position is added!",
                                      TRANSACTIONAL_BODY, LINKEDIN_SENDER),
           "profile nudge was surfaced as an internship")
 
     # 10. Term policy: one rule for every sender. A listing is off-target only
     #     if it explicitly names a Winter or Fall term.
     for text, expected in TERM_CASES:
-        got = _is_off_target_term(text)
+        got = is_off_target_term(text)
         check(failures, got is expected,
               f"term verdict {got} != {expected} for {text!r}")
 
@@ -301,34 +303,34 @@ def main() -> int:
         "In office, Montreal | 0 years of exp | Internship Actively Hiring Learn More <"
     )
     check(failures,
-          not _all_intern_listings_excluded(WELLFOUND_SENDER, wellfound_body),
+          not all_intern_listings_excluded(WELLFOUND_SENDER, wellfound_body),
           "undated Wellfound listing was dropped by the term gate")
 
     # 12. Bare "engineering" no longer reads as software, in either direction.
     for text, expected in SOFTWARE_KEYWORD_CASES:
-        got = _body_mentions_software(text)
+        got = body_mentions_software(text)
         check(failures, got is expected,
               f"software verdict {got} != {expected} for {text!r}")
 
     # 13. Connection invitations are not job digests. The body splits like one
     #     and its first chunk qualifies as a listing, so the gate has to reject
     #     it on the sender, before any chunk-level reasoning runs.
-    check(failures, _is_linkedin_noise_sender(INVITATION_SENDER),
+    check(failures, is_linkedin_noise_sender(INVITATION_SENDER),
           "invitations@linkedin.com is not treated as LinkedIn noise")
     check(failures,
-          not _has_internship_signal("I want to connect", INVITATION_BODY,
+          not has_internship_signal("I want to connect", INVITATION_BODY,
                                      INVITATION_SENDER),
           "connection invitation was surfaced as an internship")
     # The profile headline really does look like a listing — if this stops being
     # true the check above would pass for the wrong reason.
     headline = "Angelo El Hajj Computer Engineering Co-op Student | " \
                "Concordia University Laval, QC"
-    check(failures, _is_qualifying_listing(headline),
+    check(failures, is_qualifying_listing(headline),
           "profile headline no longer qualifies — check 13 is now vacuous")
     # ...and the real job senders keep normal handling.
     for addr in ("jobalerts-noreply@linkedin.com", "jobs-noreply@linkedin.com",
                  "jobs-listings@linkedin.com"):
-        check(failures, not _is_linkedin_noise_sender(addr),
+        check(failures, not is_linkedin_noise_sender(addr),
               f"job sender {addr!r} was wrongly classed as noise")
 
     # 14. The KPMG frontend digest, end to end. The McKesson row is rejected
@@ -340,15 +342,15 @@ def main() -> int:
           f"KPMG frontend digest split into {len(listings)} listing(s), "
           f"expected 2: {kpmg}")
     frontend = [c for c in listings if "KPMG" in c]
-    check(failures, len(frontend) == 1 and _is_qualifying_listing(frontend[0]),
+    check(failures, len(frontend) == 1 and is_qualifying_listing(frontend[0]),
           f"KPMG frontend card stopped qualifying — check 14 is now vacuous: "
           f"{frontend}")
-    check(failures, frontend and not _is_off_target_term(frontend[0]),
+    check(failures, frontend and not is_off_target_term(frontend[0]),
           f"undated KPMG frontend card was judged off-target: {frontend}")
     check(failures,
-          _has_internship_signal(KPMG_FRONTEND_SUBJECT, KPMG_FRONTEND_BODY,
+          has_internship_signal(KPMG_FRONTEND_SUBJECT, KPMG_FRONTEND_BODY,
                                  LINKEDIN_SENDER)
-          and not _all_intern_listings_excluded(LINKEDIN_SENDER,
+          and not all_intern_listings_excluded(LINKEDIN_SENDER,
                                                 KPMG_FRONTEND_BODY,
                                                 KPMG_FRONTEND_SUBJECT),
           "KPMG frontend digest did not reach the LLM as an internship")

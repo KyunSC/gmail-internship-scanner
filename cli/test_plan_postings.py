@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 import plan_postings as pp
-import scanner
+import digests
 
 _spec = importlib.util.spec_from_file_location(
     "mark_read", Path(__file__).parent / ".claude/skills/verify-postings/mark_read.py")
@@ -173,22 +173,22 @@ class BuildPlanTests(unittest.TestCase):
 
 class IdentityHelperTests(unittest.TestCase):
     def test_name_folds_spelling_and_the_target_term_only(self):
-        self.assertEqual(scanner.posting_name("Software Engineering Intern (Summer 2027) Acme Inc"),
-                         scanner.posting_name("Software Engineer Intern Acme"))
-        self.assertIn("spring 2027", scanner.posting_name("Intern (Spring 2027) Acme"))
+        self.assertEqual(digests.posting_name("Software Engineering Intern (Summer 2027) Acme Inc"),
+                         digests.posting_name("Software Engineer Intern Acme"))
+        self.assertIn("spring 2027", digests.posting_name("Intern (Spring 2027) Acme"))
 
     def test_words_between_season_and_year_are_not_erased(self):
-        self.assertNotEqual(scanner.posting_name("Summer Data Intern 2027 Acme"),
-                            scanner.posting_name("Summer Software Intern 2027 Acme"))
+        self.assertNotEqual(digests.posting_name("Summer Data Intern 2027 Acme"),
+                            digests.posting_name("Summer Software Intern 2027 Acme"))
 
     def test_city_drops_mode_and_province(self):
-        self.assertEqual(scanner.location_city("Montréal, QC (Hybrid) Actively recruiting"), "montreal")
-        self.assertEqual(scanner.location_city("Toronto, ON, Canada"), "toronto")
-        self.assertEqual(scanner.location_city("Canada (Remote)"), "canada")
+        self.assertEqual(digests.location_city("Montréal, QC (Hybrid) Actively recruiting"), "montreal")
+        self.assertEqual(digests.location_city("Toronto, ON, Canada"), "toronto")
+        self.assertEqual(digests.location_city("Canada (Remote)"), "canada")
 
     def test_missing_part_has_no_identity(self):
-        self.assertIsNone(scanner.posting_identity("", "Toronto"))
-        self.assertIsNone(scanner.posting_identity("Intern Acme", ""))
+        self.assertIsNone(digests.posting_identity("", "Toronto"))
+        self.assertIsNone(digests.posting_identity("Intern Acme", ""))
 
 
 class CardIdentityTests(unittest.TestCase):
