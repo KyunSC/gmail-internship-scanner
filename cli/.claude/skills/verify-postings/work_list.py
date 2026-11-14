@@ -41,7 +41,7 @@ OUT_PATH = CLI_DIR / ".work_batches.jsonl"
 ALLOW = (
     "linkedin.com", "glassdoor.com", "glassdoor.ca", "indeed.com",
     "wellfound.com", "jobright.ai", "greenhouse.io", "lever.co",
-    "ashbyhq.com", "myworkdayjobs.com", "careerpuck.com",
+    "ashbyhq.com", "myworkdayjobs.com", "careerpuck.com", "recruitee.com",
 )
 
 

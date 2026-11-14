@@ -204,7 +204,7 @@ would be 🟡 only because the page names no term, you may follow that
 posting's own apply/job link once to find the term. Get the href with
 `find`/`read_page` (never click it), and navigate only if it points to an
 allowlisted ATS (`greenhouse.io`, `lever.co`, `ashbyhq.com`,
-`myworkdayjobs.com`, `careerpuck.com`) or the hiring company's own domain.
+`myworkdayjobs.com`, `careerpuck.com`, `recruitee.com`) or the hiring company's own domain.
 Read only — no clicks, typing, forms or sign-in, and no further hops from
 that page. Re-judge the posting with what it says; if the link is missing,
 off the list, redirects off the list or still names no term, it stays 🟡.
@@ -297,7 +297,7 @@ Then a short **To apply** list: the ✅ matches first, then 🟡 worth a look.
   sender's own redirector — `linkedin.com`, `glassdoor.com`, `glassdoor.ca`,
   `indeed.com`, `ct.sendgrid.net` (Intern Insider), `wellfound.com`,
   `jobright.ai`, `greenhouse.io`, `lever.co`, `ashbyhq.com`,
-  `myworkdayjobs.com`, `careerpuck.com` — or the hiring company's own domain.
+  `myworkdayjobs.com`, `careerpuck.com`, `recruitee.com` — or the hiring company's own domain.
   Anything else is ❓ and not opened. If a redirect lands off that list, stop
   on that posting and mark it ❓.
 - Secrets: never read, print or copy `token.json` or `credentials.json`,

@@ -35,6 +35,7 @@ ALLOW = (
     "ashbyhq.com",
     "myworkdayjobs.com",
     "careerpuck.com",
+    "recruitee.com",
 )
 
 DENY = (
