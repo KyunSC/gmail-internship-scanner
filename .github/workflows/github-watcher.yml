@@ -1,13 +1,20 @@
 name: GitHub listings watcher
 
-# Daily: open an issue (GitHub emails the owner) listing new software
-# internships in Canada from the GitHub listing repos.
+# Three times a day: open an issue (GitHub emails the owner) listing new
+# software internships in Canada from the GitHub listing repos.
 # Seen postings live in cli/.github_seen.json on the `watcher-state` branch
 # (one commit, force-pushed each run), separate from any local copy.
+#
+# Each run is timed about 30 minutes before a scheduled email check
+# (5:50, 10:55 and 16:00 Toronto time), which reads the issue and adds it to
+# its summary email. Cron is UTC and ignores daylight saving: the times below
+# are for EST (UTC-5) and land an hour later, local time, during EDT.
 
 on:
   schedule:
-    - cron: "17 13 * * *" # 13:17 UTC, about 8-9am Eastern
+    - cron: "20 10 * * *" # 5:20 EST
+    - cron: "25 15 * * *" # 10:25 EST
+    - cron: "30 20 * * *" # 15:30 EST
   workflow_dispatch:
 
 permissions:
