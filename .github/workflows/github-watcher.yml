@@ -1,0 +1,84 @@
+name: GitHub listings watcher
+
+# Daily: open an issue (GitHub emails the owner) listing new software
+# internships in Canada from the GitHub listing repos.
+# Seen postings live in cli/.github_seen.json on the `watcher-state` branch
+# (one commit, force-pushed each run), separate from any local copy.
+
+on:
+  schedule:
+    - cron: "17 13 * * *" # 13:17 UTC, about 8-9am Eastern
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: github-watcher
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash # -o pipefail, so a watcher crash isn't hidden by tee
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install requests
+        run: pip install "requests>=2.31.0"
+
+      - name: Restore seen postings
+        run: |
+          if git fetch --depth=1 origin watcher-state 2>/dev/null; then
+            git show FETCH_HEAD:cli/.github_seen.json > .github_seen.json
+          else
+            echo "No watcher-state branch yet: first run"
+          fi
+
+      - name: Find new postings
+        run: python github_watcher.py -o .github_new.json | tee watcher.log
+
+      # Assigning the issue makes GitHub email the repo owner. State is saved
+      # only after this succeeds, so a failed step retries the same postings.
+      - name: Open an issue for new postings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          title=$(python notify_issue.py .github_new.json "$RUNNER_TEMP/issue.md")
+          if [ -n "$title" ]; then
+            gh issue create --title "$title" --body-file "$RUNNER_TEMP/issue.md" --assignee "$OWNER"
+          else
+            echo "No new postings: no issue opened"
+          fi
+
+      - name: Save seen postings
+        run: |
+          if [ ! -f .github_seen.json ]; then
+            echo "No state written: nothing to save"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --quiet --orphan watcher-state-new
+          git read-tree --empty # the branch holds the state file only
+          git add --force .github_seen.json
+          git commit --quiet -m "Update seen postings"
+          git push --force origin HEAD:watcher-state
+
+      # A failed job makes GitHub email the repo owner.
+      - name: Fail if a source could not be fetched
+        run: |
+          if grep -q ": error:" watcher.log; then
+            echo "::error::At least one listing source failed; see the 'Find new postings' step"
+            exit 1
+          fi
