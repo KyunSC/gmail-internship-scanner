@@ -54,8 +54,10 @@ jobs:
       - name: Find new postings
         run: python github_watcher.py -o .github_new.json | tee watcher.log
 
-      # Assigning the issue makes GitHub email the repo owner. State is saved
-      # only after this succeeds, so a failed step retries the same postings.
+      # Assigning the issue makes GitHub email the repo owner, and mentioning
+      # them in the body makes that email carry the whole table, which the
+      # scheduled email check reads from Gmail. State is saved only after this
+      # succeeds, so a failed step retries the same postings.
       - name: Open an issue for new postings
         env:
           GH_TOKEN: ${{ github.token }}
@@ -63,6 +65,7 @@ jobs:
         run: |
           title=$(python notify_issue.py .github_new.json "$RUNNER_TEMP/issue.md")
           if [ -n "$title" ]; then
+            printf '\ncc @%s\n' "$OWNER" >> "$RUNNER_TEMP/issue.md"
             gh issue create --title "$title" --body-file "$RUNNER_TEMP/issue.md" --assignee "$OWNER"
           else
             echo "No new postings: no issue opened"
