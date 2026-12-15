@@ -57,6 +57,21 @@ def digest(*cards: str, truncated: int = 0, alert: str = "Summer 2027",
     return body + " " + FOOTER.format(alert=alert)
 
 
+def new_digest(*cards: str, more: int = 0, alert: str | None = "Summer 2027") -> str:
+    """The Dec 2026 template: title-only cards closed by " · <age>", a "View N
+    more matches" trailer, and no filter name when the alert has none."""
+    n = len(cards)
+    intro = (f"Here are the newest roles matching your \u201c{alert}\u201d filter."
+             if alert else "Here are the newest internships posted.")
+    body = (f"{n} new internships New roles matching your saved search. "
+            f"{n} new internships Hey Sunny, {intro} ")
+    body += " ".join(f"{c} · just now" for c in cards)
+    if more:
+        body += f" View {more} more matches →"
+    return body + (" Edit this alert Intern Insider Technologies Inc. Suite 170 - 422 Richards St., "
+                   "Vancouver, BC, V6B2Z4 Privacy Policy Unsubscribe Manage this alert")
+
+
 # Real listings from the live corpus: Canadian, outside Montreal. They pass
 # the location gate now that it covers all of Canada.
 CALGARY_SWE = ("Software Engineering Intern Hexagon Manufacturing Intelligence "
@@ -236,6 +251,21 @@ def main() -> int:
         pass
     else:
         failures.append("ages length was not validated")
+
+    # Dec 2026 template, with and without a filter name. Unsplit, the second
+    # form read as one posting, so one mismatch could mark the rest read.
+    cards = ["Wealth Management Data Analyst RBC Wealth Management Toronto, Ontario, Canada "
+             "• Vancouver, British Columbia, Canada",
+             "Intern, Software Engineering Ryan North York, Ontario, Canada",
+             "Junior Technician City of Thunder Bay Thunder Bay, Ontario, Canada"]
+    for alert in ("Summer 2027", None):
+        for more in (0, 1, 8):
+            got = split_aggregator_listings(SENDER, new_digest(*cards, more=more, alert=alert))
+            check(failures, got == cards, f"new template (alert={alert}, more={more}) split as {got}")
+    check(failures, [is_qualifying_listing(c) for c in cards] == [False, True, False],
+          "new-template cards judged wrongly")
+    check(failures, all_intern_listings_excluded(SENDER, new_digest(cards[0], cards[2], alert=None)),
+          "new-template header or footer lent a card an internship keyword")
 
     positives = [f"{season} 2027" for season in
                  ("winter", "fall", "autumn", "spring", "hiver", "automne", "printemps")]

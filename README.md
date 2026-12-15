@@ -418,7 +418,7 @@ scan caches.
 No Gmail or Ollama needed. From `cli/`, using the project virtualenv:
 
 ```bash
-venv/bin/python -m unittest discover -v   # test_scan_safety, test_github_watcher, test_plan_postings, test_compare_models, test_interninsider_cleanup
+venv/bin/python -m unittest discover -v   # test_scan_safety, test_github_watcher, test_plan_postings, test_compare_models, test_interninsider_cleanup, test_work_list, test_linkedin_lookup
 venv/bin/python test_linkedin.py
 venv/bin/python test_wellfound.py
 venv/bin/python test_interninsider.py

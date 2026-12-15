@@ -326,6 +326,56 @@ class PostingKeyTests(unittest.TestCase):
         self.assertEqual(len(plan["postings"]), 2)
 
 
+def ii_tracked(job_id, query="terms=Summer%2B2027%26locations=Canada%26"):
+    """An Intern Insider link as sent since Dec 2026, wrapped by Amazon SES."""
+    return ("https://9g338bqx.r.ca-central-1.awstrack.me/L0/https:%2F%2Fapp.interninsider.me%2F%3F"
+            f"{query}jobId={job_id}%26src=alert_email/1/010d01a2-000000/Xv8_yl=258")
+
+
+class InternInsiderLinkTests(unittest.TestCase):
+    BODY = ("2 newest internships The newest internships posted. 2 newest internships Hey Sunny, "
+            "Here are the newest internships posted. Co-op, Robotics Research Rockwell Automation "
+            "Waterloo, Ontario, Canada · 8h ago Co-op, Robotics Research Rockwell Automation "
+            "Waterloo, Ontario, Canada · 8h ago View 8 more matches → Edit this alert Intern Insider "
+            "Technologies Inc. Suite 170 - 422 Richards St., Vancouver, BC")
+    LINKS = [("Co-op, Robotics Research", ii_tracked("aaa-1")),
+             ("Co-op, Robotics Research", ii_tracked("bbb-2")),
+             ("View 8 more matches →", ii_tracked("x").replace("jobId=x%26", "")),
+             ("Edit this alert", ii_tracked("x").replace("jobId=x", "editAlert=1"))]
+
+    def test_tracking_is_unwrapped_to_the_job(self):
+        self.assertEqual(pp.job_links(self.LINKS, INTERNINSIDER),
+                         [("Co-op, Robotics Research", "https://app.interninsider.me/?jobId=aaa-1"),
+                          ("Co-op, Robotics Research", "https://app.interninsider.me/?jobId=bbb-2")])
+
+    def test_other_links_still_show_their_real_host(self):
+        sendgrid = "https://u5.ct.sendgrid.net/ls/click?upn=x"
+        self.assertEqual(pp.job_links([("Backend Intern", sendgrid),
+                                       ("Frontend Intern", ii_tracked("x").replace("jobId=x%26", ""))],
+                                      INTERNINSIDER),
+                         [("Backend Intern", sendgrid),
+                          ("Frontend Intern", "https://app.interninsider.me/"
+                                              "?terms=Summer+2027&locations=Canada&src=alert_email")])
+        # Only Intern Insider's links are unwrapped.
+        self.assertEqual(pp.job_links([("Backend Intern", ii_tracked("a"))], "Friend <f@example.com>"),
+                         [("Backend Intern", ii_tracked("a"))])
+
+    def test_one_title_posted_twice_is_two_postings(self):
+        e = pp.plan_email("m1", INTERNINSIDER, "2 newest internships", "d", self.BODY, self.LINKS)
+        plan = pp.build_plan([e], days=30, unread_only=True)
+        self.assertEqual([p["key"] for p in plan["postings"]], ["interninsider:aaa-1", "interninsider:bbb-2"])
+        self.assertEqual([pp._link_rank(p) for p in plan["postings"]], [2, 2])
+
+    def test_linkedin_copy_is_the_one_checked(self):
+        chunk, links = li_card(123)
+        card = ("Software Engineering Intern Trimble Inc. Toronto, Ontario, Canada • Ottawa, Ontario, Canada")
+        ours = pp.job_links([("Software Engineering Intern", ii_tracked("aaa-1"))], INTERNINSIDER)
+        plan = pp.build_plan([carded("a", INTERNINSIDER, card, ours), carded("b", LINKEDIN, chunk, links)],
+                             days=30, unread_only=True)
+        self.assertEqual([(p["key"], p["merged_keys"], p["emails"]) for p in plan["postings"]],
+                         [("linkedin:123", ["interninsider:aaa-1"], ["a", "b"])])
+
+
 class MergeAcrossSendersTests(unittest.TestCase):
     def build(self, *emails):
         return pp.build_plan(list(emails), days=30, unread_only=True)

@@ -233,13 +233,18 @@ def _clean_linkedin_body(subject: str, body: str) -> str:
 # the newest roles matching your "<alert>" filter. <card> just now <card> just
 # now ... Applying early is ...".
 #
+# Since Dec 2026 a card is only "<title> <company> <city>[ • <city>] · <age>",
+# an alert without a filter name opens "Here are the newest internships
+# posted.", and the footer starts at "View <n> more matches →" or "Edit this
+# alert".
+#
 # The saved-filter name is stripped from listing text and supplies no term.
 # Cards never state one themselves, and the "Summer 2027" filter has returned
 # Winter 2027 roles (Oct 2026), so trusting the name kept winter-only alerts
 # unread. Like every other sender, a card needs an explicit target term of its
 # own.
 _INTERNINSIDER_HEAD_RE = re.compile(
-    r"Here are the newest roles matching your\s+.{0,80}?\s*filter\.",
+    r"Here are the newest (?:roles matching your\s+.{0,80}?\s*filter|internships posted)\.",
     re.IGNORECASE,
 )
 
@@ -248,7 +253,8 @@ _INTERNINSIDER_HEAD_RE = re.compile(
 # literal "Intern Insider" in it reads as an intern keyword. Cut it along with
 # the CTA and unsubscribe blocks below it.
 _INTERNINSIDER_FOOT_RE = re.compile(
-    r"\+\s*\d+\s+more, open in|Applying early is|You'?re receiving this email because",
+    r"\+\s*\d+\s+more, open in|Applying early is|You'?re receiving this email because"
+    r"|View\s+\d+\s+more\s+match(?:es)?\b|Edit this alert\b",
     re.IGNORECASE,
 )
 
@@ -266,8 +272,8 @@ _INTERNINSIDER_CARD_SEP_RE = re.compile(
 
 def clean_interninsider_body(body: str) -> str:
     """Strip Intern Insider alert chrome before chunk analysis: the header
-    through the alert-name echo, and everything from the "+ N more" / CTA /
-    unsubscribe footer onward. What is left is the card run, which
+    through the alert-name echo, and everything from the "+ N more" / "View N
+    more matches" / CTA / unsubscribe footer onward. What is left is the card run, which
     _INTERNINSIDER_CARD_SEP_RE splits on each card's posting age."""
     m = _INTERNINSIDER_HEAD_RE.search(body)
     if m:
@@ -308,7 +314,8 @@ def split_aggregator_listings(sender: str, body: str, subject: str = "") -> list
     # "2 days ago".
     if "interninsider.me" in s and _INTERNINSIDER_HEAD_RE.search(body):
         cleaned = clean_interninsider_body(body)
-        chunks = [c.strip() for c in _INTERNINSIDER_CARD_SEP_RE.split(cleaned) if c.strip()]
+        # " ·" sits between a card's location and its age.
+        chunks = [c.strip(" ·") for c in _INTERNINSIDER_CARD_SEP_RE.split(cleaned) if c.strip(" ·")]
         if chunks:
             return chunks
     # LinkedIn closes each card with a run of badges rather than a single CTA.
@@ -383,7 +390,7 @@ _GLASSDOOR_COMPANY_LEAD_RE = re.compile(
 _LISTING_COMPANY_MAX_WORDS = 8
 
 
-def _normalize_key_part(text: str) -> str:
+def normalize_key_part(text: str) -> str:
     """Casefold, strip accents, drop punctuation and collapse whitespace."""
     text = unicodedata.normalize("NFKD", text or "")
     text = "".join(ch for ch in text if not unicodedata.combining(ch)).casefold()
@@ -446,7 +453,7 @@ def qualifying_listing_keys(sender: str, body: str, subject: str = "") -> list[s
             title = chunk[:location_start(chunk)]
         if not (body_mentions_internship(title) and TARGET_TERM_REGEX.search(title)):
             return None
-        title, company = _normalize_key_part(title), _normalize_key_part(company)
+        title, company = normalize_key_part(title), normalize_key_part(company)
         if not title or (family == "glassdoor.com" and not company):
             return None
         keys.append(f"{family}|{company}|{title}")
@@ -509,14 +516,14 @@ def posting_name(title_and_company: str) -> str:
     """Comparable "<title> <company>", in that order so the company suffix is
     what ends the string. The target term goes because some sources put it in
     the title and others don't; any other term stays and keeps them apart."""
-    name = _normalize_key_part(TERM_IN_TITLE_RE.sub(" ", title_and_company or ""))
+    name = normalize_key_part(TERM_IN_TITLE_RE.sub(" ", title_and_company or ""))
     return _ENGINEERING_RE.sub("engineer", _COMPANY_SUFFIX_RE.sub("", name))
 
 
 def location_city(location: str) -> str:
     """The part of a location before its work mode and first comma, normalized:
     "Montréal, QC (Hybrid)" -> "montreal"."""
-    return _normalize_key_part((location or "").split("(", 1)[0].split(",", 1)[0])
+    return normalize_key_part((location or "").split("(", 1)[0].split(",", 1)[0])
 
 
 def posting_identity(title_and_company: str, location: str) -> str | None:

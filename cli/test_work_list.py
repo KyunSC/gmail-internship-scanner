@@ -153,6 +153,7 @@ class LinkVettingTests(unittest.TestCase):
     def test_reasons(self):
         cases = [("", False, "no link"),
                  (WALL, False, "Intern Insider sign-in wall"),
+                 ("https://app.interninsider.me/?jobId=aaa-1", False, "Intern Insider sign-in wall"),
                  ("not a url", False, "off-list domain ?"),
                  ("https://careers.acme.example/1", True, "off-list domain careers.acme.example"),
                  ("https://careers.acme.example/1", False, None),
@@ -198,6 +199,38 @@ class BatchFileTests(unittest.TestCase):
             {"id": "p1", "key": "x", "link": "https://boards.greenhouse.io/acme/1"}])
         self.assertIn("1 postings: 0 LinkedIn, 1 Chrome, 0 ❓ without opening, 1 GitHub merged", out)
         self.assertIn("g1 merged into p1 (Gmail wins), GitHub link used", out)
+
+
+class LookupTests(unittest.TestCase):
+    PLAN = {"postings": [gmail("p1", "linkedin:42"), gmail("p2", "interninsider:a", WALL),
+                         gmail("p3", "interninsider:b", WALL), gmail("p4", "interninsider:c", WALL),
+                         gmail("p5", "jobright.ai|x")]}
+
+    def look_up(self, found, unanswered=()):
+        linkedin, _, unsure, _ = wl.classify(self.PLAN, [], True)
+        with patch.object(wl, "find_jobs", return_value=(found, list(unanswered))) as finder:
+            result = wl.look_up(self.PLAN, linkedin, unsure)
+        self.assertEqual([p["id"] for p in finder.call_args.args[0]], ["p2", "p3", "p4"])
+        return result
+
+    def test_found_postings_go_to_the_fetcher_under_their_own_id(self):
+        linkedin, unsure, lines = self.look_up({"p2": "77", "p3": "42"}, ["p4"])
+        self.assertEqual(linkedin, [{"id": "p1", "key": "linkedin:42"}, {"id": "p2", "key": "linkedin:77"},
+                                    {"id": "p3", "key": "linkedin:42"}])
+        self.assertEqual(unsure, [("p4", "Intern Insider sign-in wall, LinkedIn didn't answer"),
+                                  ("p5", "no link")])
+        self.assertEqual(lines, ["p2 found on LinkedIn (linkedin:77)",
+                                 "p3 found on LinkedIn (linkedin:42), same job as p1"])
+
+    def test_nothing_found_stays_unsure(self):
+        _, unsure, lines = self.look_up({})
+        self.assertEqual(unsure[0], ("p2", "Intern Insider sign-in wall, no exact LinkedIn match"))
+        self.assertEqual(lines, [])
+
+    def test_no_search_without_a_sign_in_wall(self):
+        with patch.object(wl, "find_jobs") as finder:
+            self.assertEqual(wl.look_up({"postings": []}, [], [("g1", "no link")]), ([], [("g1", "no link")], []))
+        finder.assert_not_called()
 
 
 if __name__ == "__main__":

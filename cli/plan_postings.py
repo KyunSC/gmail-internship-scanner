@@ -21,7 +21,7 @@ import sys
 import time
 from collections import defaultdict
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from digests import (
     location_start,
@@ -62,12 +62,16 @@ SNIPPET_CHARS = 240
 _CHROME_LINK_TEXT_RE = re.compile(
     r"(?:unsubscribe|privacy(?: policy)?|help(?: cent(?:re|er))?|settings|preferences"
     r"|terms\b.*|view in browser|manage\b.*|see (?:all|more)\b.*|view more jobs"
+    r"|view \d+ more match.*"
     r"|find jobs|sign in|pause these emails|edit\b.*|create|your job alert.*"
     r"|jobs similar to.*|this is a (?:bad|good) match|yes|no|app store|google play"
     r"|add widget|learn why.*|glassdoor|indeed|linkedin)",
     re.IGNORECASE,
 )
 _LINKEDIN_JOB_RE = re.compile(r"https://www\.linkedin\.com/(?:comm/)?jobs/view/(\d+)")
+# Amazon SES click tracking, which Intern Insider's links go through since Dec
+# 2026: ".../L0/<percent-encoded target>/1/<message id>/<signature>".
+_AWS_TRACKED_RE = re.compile(r"https://[^/]+\.awstrack\.me/[A-Z0-9]*L0/([^/]+)/", re.IGNORECASE)
 # Prefix length used when a posting's link text and its body text differ in
 # what they include (Intern Insider's link wraps the whole card; the card text
 # drops its posting age).
@@ -86,7 +90,7 @@ _INTERNINSIDER_LOCATION_RE = re.compile(
     r"|nova scotia|new brunswick|newfoundland(?: and labrador)?|prince edward island)"
     r",\s*canada\b", re.IGNORECASE)
 # Job ids from these boards are postings in the board's own words.
-_BOARD_KEY_PREFIXES = ("linkedin:", "glassdoor:")
+_BOARD_KEY_PREFIXES = ("linkedin:", "glassdoor:", "interninsider:")
 
 
 def _norm(text: str) -> str:
@@ -112,9 +116,28 @@ def skip_reason(chunk: str, aggregator: bool = True) -> str | None:
     return None
 
 
+def _interninsider_job_id(href: str) -> str | None:
+    parts = urlsplit(href)
+    if not host_on((parts.hostname or "").lower(), ("interninsider.me",)):
+        return None
+    return parse_qs(parts.query).get("jobId", [None])[0]
+
+
+def _untracked_interninsider(href: str) -> str:
+    """An Intern Insider link without its click tracking and search filters.
+    Left wrapped, its host would hide that it ends on the sign-in wall. Older
+    SendGrid links are opaque and come back unchanged."""
+    m = _AWS_TRACKED_RE.match(href)
+    if m:
+        href = unquote(m.group(1))
+    job_id = _interninsider_job_id(href)
+    return f"https://app.interninsider.me/?jobId={job_id}" if job_id else href
+
+
 def job_links(raw_links: list[tuple[str, str]], sender: str) -> list[tuple[str, str]]:
     """The links that can point at a posting: chrome text dropped, LinkedIn
-    tracking stripped, and for LinkedIn/Glassdoor only their job-page paths."""
+    and Intern Insider tracking stripped, and for LinkedIn/Glassdoor only their
+    job-page paths."""
     s = (sender or "").lower()
     out, seen = [], set()
     for text, href in raw_links:
@@ -125,6 +148,8 @@ def job_links(raw_links: list[tuple[str, str]], sender: str) -> list[tuple[str, 
             href = f"https://www.linkedin.com/jobs/view/{m.group(1)}/"
         elif "linkedin.com" in s:
             continue
+        if "interninsider.me" in s:
+            href = _untracked_interninsider(href)
         if "glassdoor" in s and "jobListing" not in href and "/job-listing/" not in href:
             continue
         if (text, href) in seen:
@@ -237,6 +262,9 @@ def posting_key(sender: str, chunk: str, links: list[tuple[str, str]],
         jl = parse_qs(urlsplit(href).query).get("jobListingId")
         if jl:
             return f"glassdoor:{jl[0]}"
+        ii = _interninsider_job_id(href)
+        if ii:
+            return f"interninsider:{ii}"
     family = next((d for d in AGGREGATOR_SENDERS if d in (sender or "").lower()),
                   (sender or "").lower())
     return f"{family}|{' '.join(_norm(identity or chunk).split())[:SNIPPET_CHARS]}"

@@ -60,6 +60,8 @@ venv/bin/python github_watcher.py -o .github_new.json
 venv/bin/python .claude/skills/verify-postings/work_list.py --strict   # --strict in auto mode only
 ```
 
+- Give the `work_list.py` call a 10-minute timeout: it looks Intern Insider
+  postings up on LinkedIn's public search, which can take about 5 minutes.
 - **Don't read `.postings_plan.json` or `.github_new.json` yourself.** The
   plan can be over 1 MB (hundreds of emails). `work_list.py` reads both,
   vets every link and writes `cli/.work_batches.jsonl`, one checker batch per
@@ -77,6 +79,11 @@ venv/bin/python .claude/skills/verify-postings/work_list.py --strict   # --stric
     Gmail posting merges into it and isn't checked on its own. Its URL is used
     only if the Gmail link can't be opened, and the id stays the Gmail one. A
     listing matching several Gmail postings stays its own `g…` posting.
+  - **Intern Insider on LinkedIn** (`work_list.py`): a posting whose only link
+    is the sign-in wall goes to `linkedin-fetcher` under its own `p…` id when
+    exactly one recent LinkedIn job has its title, company and city. Its
+    verdict counts like any other. Where the output says "same job as p2",
+    show the job once in the summary.
 - What those two files hold (for reference only):
 - **Gmail plan**: `cli/.postings_plan.json`.
   - `postings[]`: the unique postings to check — `id` (`p1`, `p2`, …),
@@ -182,8 +189,11 @@ never reuse the user's tabs or a checker's tab. Close it at the end.
 
 - **Gmail posting**: navigate to its first `links[].url` (domain must pass
   the allowlist in Guardrails). Tracking redirects (LinkedIn, Glassdoor,
-  Indeed, Intern Insider's `ct.sendgrid.net`) land on the real posting. A
-  posting with no link is ❓.
+  Indeed) land on the real posting. Intern Insider's links
+  (`app.interninsider.me/?jobId=…`, or `ct.sendgrid.net` in older mail) end on
+  a sign-in wall: don't open them. `work_list.py` uses another sender's,
+  GitHub's or LinkedIn's copy when there is one, otherwise the posting is ❓. A posting with
+  no link is ❓.
 - **GitHub posting**: navigate to its `url`.
 - Read the posting with `get_page_text`. Workday/ATS pages may need a moment;
   retry once.

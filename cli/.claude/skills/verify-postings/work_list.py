@@ -12,12 +12,18 @@ batch at a time. Prints a short summary, the merges, and the postings that are
 ❓ without being opened (no link, Intern Insider sign-in wall, or, with
 --strict, a host off the allowlist).
 
+An Intern Insider posting with no other copy is looked up on LinkedIn's public
+job search (linkedin_lookup.py) and, if exactly one job there is the same,
+goes to the LinkedIn checker under its own id. That takes up to about 5
+minutes when there are many; --no-lookup skips it.
+
 Gmail has priority: a GitHub listing whose identity matches exactly one Gmail
 posting is not checked on its own, and its URL is used only when the Gmail
 posting's link can't be opened. A listing matching several Gmail postings can't
 be pinned to one, so it stays a posting of its own.
 
-Read-only: changes nothing in Gmail and marks nothing seen.
+Changes nothing in Gmail and marks nothing seen. The lookup sends LinkedIn only
+a posting's title, company and city.
 """
 
 import argparse
@@ -32,10 +38,12 @@ sys.path.insert(0, str(CLI_DIR))
 
 from plan_postings import PLAN_PATH  # noqa: E402
 from digests import listing_identities  # noqa: E402
+from linkedin_lookup import find_jobs  # noqa: E402
 from rules import SIGN_IN_WALL_HOSTS, host_on  # noqa: E402
 
 GITHUB_PATH = CLI_DIR / ".github_new.json"
 OUT_PATH = CLI_DIR / ".work_batches.jsonl"
+SIGN_IN_WALL = "Intern Insider sign-in wall"
 
 # Same list as the skill's Guardrails.
 ALLOW = (
@@ -58,7 +66,7 @@ def unopenable(link: str, strict: bool) -> str | None:
     if not link:
         return "no link"
     if host_on(host, SIGN_IN_WALL_HOSTS):
-        return "Intern Insider sign-in wall"
+        return SIGN_IN_WALL
     if not host or (strict and not host_on(host, ALLOW)):
         return f"off-list domain {host or '?'}"
     return None
@@ -134,10 +142,30 @@ def classify(plan: dict, github: list[dict], strict: bool) -> tuple[list, list, 
     return linkedin, chrome, unsure, merges
 
 
+def look_up(plan: dict, linkedin: list[dict], unsure: list[tuple[str, str]]) -> tuple[list, list, list[str]]:
+    """Move sign-in-wall postings with a LinkedIn copy to the LinkedIn items.
+    (LinkedIn items, [(id, why ❓)], lines to print)."""
+    walled = {pid for pid, why in unsure if why == SIGN_IN_WALL}
+    if not walled:
+        return linkedin, unsure, []
+    found, unanswered = find_jobs([p for p in plan["postings"] if p["id"] in walled])
+    planned = {it["key"]: it["id"] for it in linkedin}
+    linkedin = linkedin + [{"id": pid, "key": f"linkedin:{job}"} for pid, job in found.items()]
+    left = [(pid, why + (", LinkedIn didn't answer" if pid in unanswered else
+                         ", no exact LinkedIn match" if pid in walled else ""))
+            for pid, why in unsure if pid not in found]
+    lines = [f"{pid} found on LinkedIn (linkedin:{job})"
+             + (f", same job as {planned[f'linkedin:{job}']}" if f"linkedin:{job}" in planned else "")
+             for pid, job in found.items()]
+    return linkedin, left, lines
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Split postings into checker batches")
     ap.add_argument("--strict", action="store_true",
                     help="Mark off-allowlist hosts ❓ instead of batching them (auto mode)")
+    ap.add_argument("--no-lookup", action="store_true",
+                    help="Don't look Intern Insider postings up on LinkedIn")
     ap.add_argument("--chrome-size", type=int, default=4, help="Postings per Chrome checker")
     ap.add_argument("--linkedin-size", type=int, default=8, help="Postings per LinkedIn checker")
     args = ap.parse_args()
@@ -146,6 +174,9 @@ def main() -> None:
     github = json.loads(GITHUB_PATH.read_text()) if GITHUB_PATH.exists() else []
 
     linkedin, chrome, unsure, merges = classify(plan, github, args.strict)
+    looked_up = []
+    if not args.no_lookup:
+        linkedin, unsure, looked_up = look_up(plan, linkedin, unsure)
 
     batches = (
         [{"agent": "linkedin-fetcher", "items": b} for b in chunks(linkedin, args.linkedin_size)]
@@ -164,6 +195,8 @@ def main() -> None:
           f"lines {n_li + 1}-{len(batches)} posting-checker-chrome (line N = batch N)")
     for gid, pid, link_used in merges:
         print(f"{gid} merged into {pid} (Gmail wins)" + (", GitHub link used" if link_used else ""))
+    for line in looked_up:
+        print(line)
     if unsure:
         print("❓ without opening:")
         for pid, why in unsure:

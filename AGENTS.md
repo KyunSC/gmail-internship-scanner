@@ -88,6 +88,8 @@ This runs the `verify-postings` flow below:
    to skip and why and which to check, each with its own link.
 2. `github_watcher.py` lists new GitHub postings (marks them seen).
    `work_list.py` merges any that repeat a Gmail posting: Gmail has priority.
+   It also looks Intern Insider postings (sign-in wall) up on LinkedIn's public
+   search (`linkedin_lookup.py`); one exact match is checked there, else ❓.
 3. Each posting to check goes to a read-only subagent (`.claude/agents/`,
    gitignored): `linkedin-fetcher` for LinkedIn (WebFetch), `posting-checker-chrome`
    for the rest (own Chrome tab, up to 3 in parallel). Each is judged
