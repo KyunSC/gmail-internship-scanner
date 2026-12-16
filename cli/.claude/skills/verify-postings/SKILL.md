@@ -229,7 +229,7 @@ Filter (hard — failing one is ❌):
 - Software / tech role, not QA / testing / SDET
 
 Target (soft — see Almost below):
-- Term is Summer 2027 (May–Aug 2027 start/end)
+- Term is Summer 2027 (starts May–June 2027; ends about Aug–Sept 2027, or Dec 2027–Jan 2028 for 8 months)
 
 Profile (`cli/profile.md`):
 - Degree level (e.g. master's/PhD-only fails a bachelor's student)
