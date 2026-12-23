@@ -3,7 +3,7 @@
 PreToolUse (no arguments):
 - deny: while this session's browsing lock is set (its run has started
   reading pages), anything but a plain mark_read.py command. This enforces
-  the skill's "no shell commands after the first navigate" rule, so text
+  the skill's "no shell commands after the first checker starts" rule, so text
   injected by a page can't reach the shell.
 - deny: any command that names token.json or credentials.json, except the
   scope-names one-liner the skill runs in pre-flight. The Read deny rules in

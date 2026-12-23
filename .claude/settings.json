@@ -14,7 +14,6 @@
       "mcp__claude-in-chrome__tabs_close_mcp",
       "Bash(venv/bin/python .claude/skills/verify-postings/work_list.py)",
       "Bash(venv/bin/python .claude/skills/verify-postings/work_list.py *)"
-
     ],
     "ask": [
       "Bash(venv/bin/python .claude/skills/verify-postings/mark_read.py --failed*)"
@@ -52,6 +51,16 @@
             "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/check_bash.py\"",
             "timeout": 10,
             "statusMessage": "Checking command for secrets and Gmail changes"
+          }
+        ]
+      },
+      {
+        "matcher": "Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/check_read.py\"",
+            "timeout": 10
           }
         ]
       }

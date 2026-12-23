@@ -2,7 +2,8 @@
 starts browsing.
 
 check_url.py sets it on the first navigate/WebFetch while the plan from
-plan_postings.py is fresh. check_bash.py then allows only mark_read.py in
+plan_postings.py is fresh, and check_read.py on the first Read of a
+prefetched page-text file in cli/.prefetch/. check_bash.py then allows only mark_read.py in
 that Claude Code session until the real mark_read.py run clears it, or it
 expires. Other sessions aren't affected.
 

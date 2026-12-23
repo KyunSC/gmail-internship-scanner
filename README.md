@@ -34,6 +34,7 @@ gmail-internship-scanner/
 │   ├── rules.py, digests.py, gmail.py  # Shared modules: text rules, per-sender digest handling, Gmail access
 │   ├── plan_postings.py   # Read-only: per-posting check/skip plan + links for the /internships Chrome pass
 │   ├── github_watcher.py  # New postings (Winter/Fall excluded) from GitHub listing repos (SimplifyJobs, vanshb03, michelleokolie, negarprh)
+│   ├── verdict_cache.py, prefetch.py  # /internships: remembered ❌ verdicts; LinkedIn/Greenhouse text fetched without a browser
 │   ├── compare.py         # Dev tool: runs both LLM and rule-based filter on aggregator emails, diffs results
 │   ├── compare_prompts.py # Dev tool: A/B two prompt templates on the same email set
 │   ├── compare_models.py  # Dev tool: opt-in, read-only baseline-vs-candidate model trial
@@ -45,6 +46,7 @@ gmail-internship-scanner/
 │   ├── .last_scan.json    # Accumulated scan snapshot — seen emails for incremental scans + --from-cache (not committed)
 │   ├── .github_seen.json  # github_watcher.py's seen postings + saved ETags (not committed)
 │   ├── .postings_plan.json # plan_postings.py output (not committed)
+│   ├── .verdict_cache.json, .work_decided.json, .prefetch/  # /internships state (not committed)
 │   ├── .model_trials/     # compare_models.py output (not committed)
 │   └── requirements.txt
 └── web/                   # Browser dashboard (fully client-side; runs Gmail + LLM in the browser) — see web/README.md
@@ -311,9 +313,10 @@ In Claude Code, started at the project root, `/internships` (optionally `--days 
 
 1. `plan_postings.py` reads the unread digests **without changing Gmail**. It splits each one into postings, decides per posting whether to skip it (not an internship, not software, not in Canada, QA role, Winter/Fall term) or check it, and attaches the posting's own link. A posting repeated across digests or senders is checked once, matched on title, company and city, using the most checkable link.
 2. `github_watcher.py` lists new GitHub postings. One that repeats a Gmail posting is merged into it and not checked separately; its link is used only if the email's can't be opened.
-3. Claude opens each posting to check in Chrome and judges it against the filter and `cli/profile.md`: ✅ Match, 🟡 Almost (one soft point off, e.g. no term stated), ❌ Mismatch, ❓ Unsure.
-4. `mark_read.py` marks an email read only if every posting in it was skipped or ❌. Anything else stays unread.
-5. It ends with a summary of the matches and almost-matches, and a **To apply** list.
+3. `work_list.py` splits the rest into checker batches. A LinkedIn or Glassdoor job id whose own page came back ❌ in the last 30 days isn't checked again (`cli/.verdict_cache.json`; a checked ❌ stops counting when `profile.md` or `criteria.md` changes, and `work_list.py --no-cache` checks them all again). LinkedIn and Greenhouse postings are fetched without a browser and saved as text to `cli/.prefetch/`; a LinkedIn posting that no longer accepts applications is ❌ right there.
+4. Read-only subagents judge each posting against the filter and `cli/profile.md`: `posting-reader` reads the saved text, `linkedin-fetcher` uses LinkedIn's guest API, `posting-checker-chrome` opens the rest in Chrome. Verdicts: ✅ Match, 🟡 Almost (one soft point off, e.g. no term stated), ❌ Mismatch, ❓ Unsure. The agent files in `.claude/agents/` are generated from `agent_templates/`, `criteria.md` and the URL hook's allowlist by `sync_agents.py`.
+5. `mark_read.py` marks an email read only if every posting in it was skipped or ❌ (this run's, cached or closed). Anything else stays unread.
+6. It ends with a summary of the matches and almost-matches, and a **To apply** list.
 
 ```bash
 cd cli
@@ -418,7 +421,7 @@ scan caches.
 No Gmail or Ollama needed. From `cli/`, using the project virtualenv:
 
 ```bash
-venv/bin/python -m unittest discover -v   # test_scan_safety, test_github_watcher, test_plan_postings, test_compare_models, test_interninsider_cleanup, test_work_list, test_linkedin_lookup
+venv/bin/python -m unittest discover -v   # test_scan_safety, test_github_watcher, test_plan_postings, test_compare_models, test_interninsider_cleanup, test_work_list, test_linkedin_lookup, test_verdict_cache, test_prefetch, test_mark_read, test_sync_agents, test_check_read
 venv/bin/python test_linkedin.py
 venv/bin/python test_wellfound.py
 venv/bin/python test_interninsider.py

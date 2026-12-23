@@ -23,13 +23,17 @@ from urllib.parse import urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import browsing_lock  # noqa: E402
 
-ALLOW = (
+# The one allowlist: work_list.py and the generated checker agent files
+# (sync_agents.py) read these, so change hosts here only.
+BOARDS = (
     "linkedin.com",
     "glassdoor.com",
     "glassdoor.ca",
     "indeed.com",
     "wellfound.com",
     "jobright.ai",
+)
+ATS = (
     "greenhouse.io",
     "lever.co",
     "ashbyhq.com",
@@ -37,6 +41,7 @@ ALLOW = (
     "careerpuck.com",
     "recruitee.com",
 )
+ALLOW = BOARDS + ATS
 
 DENY = (
     "mail.google.com",

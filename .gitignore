@@ -20,3 +20,6 @@ no-chrome-mcp/venv
 cli/.internships_handoff.md
 cli/.browsing_locks/
 cli/.work_batches.jsonl
+cli/.verdict_cache.json
+cli/.prefetch/
+cli/.work_decided.json
